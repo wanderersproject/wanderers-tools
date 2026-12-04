@@ -38,7 +38,7 @@ combined weighted by inverse variance.
 | `duration_h` | Total duration T14: the box width that gives the highest box signal-to-noise | 30%, or 0.25 h |
 | `mid_transit_time_btjd` | Mid-time of the one transit nearest `task.near_btjd` | 15% of the duration, or 3σ |
 | `odd_even_depth_diff_ppm` | `abs(depth_odd − depth_even)`, each a box depth over `abs(dt) < 0.4 D` | 50%, or 3σ, or 50 ppm |
-| `secondary_depth_ppm` | Box depth at phase 0.5 (centre `T0 + P/2`), window `abs(dt) < 0.4 D` | 50%, or 3σ, or 50 ppm |
+| `secondary_depth_ppm` | Box depth at phase 0.5 (centre `T0 + P/2`), window `abs(dt) < 0.4 D`, baseline `0.75 D < abs(dt) < 2.5 D` around the same centre | 50%, or 3σ, or 50 ppm |
 
 The value counts, not the uncertainty you give: a large uncertainty does not widen the tolerance.
 
@@ -50,7 +50,7 @@ The value counts, not the uncertainty you give: a large uncertainty does not wid
 | `secondary_depth_ppm` | As the measure quantity | 50%, or 3σ, or 50 ppm |
 | `ls_peak_period_d` | Period of the highest Lomb–Scargle peak of the out-of-transit light curve | 2% |
 | `ls_peak_amplitude_ppm` | Semi-amplitude of that peak | 50%, or 3σ, or 20 ppm |
-| `centroid_offset_px` | Distance in pixels from the target position to the weighted centroid of the difference image (pixels with signal-to-noise above 2, positive only), averaged over the images in `pixels.json` | 0.5 px, or 50% |
+| `centroid_offset_px` | Distance in pixels from the target position to the weighted centroid of the difference image (pixels with signal-to-noise above 2, positive only; an image needs at least 3 such pixels), averaged over the images in `pixels.json` | 0.5 px, or 50% |
 | `duration_vs_density_ratio` | Measured T14 divided by `13 h · (P / 365.25 d)^(1/3) · (ρ★/ρ☉)^(−1/3)`, with `ρ★/ρ☉ = mass_msun / radius_rsun³` from `star.json`. About 1 for a central transit on a circular orbit; well above 1 is too long for the star | 35%, or 0.2 |
 
 Details that decide close cases:
@@ -58,9 +58,9 @@ Details that decide close cases:
   from 0.4 to 2 times `D`, in steps of 0.05 `D`, and keeps the one with the highest box
   signal-to-noise. Its baseline runs from `0.75·max(width, D)` to that plus `2·D`. A trapezoid T14
   you fit yourself is usually close; the bundle's `measured.duration_hours` may not be.
-- **`centroid_offset_px`** is null when no difference-image pixel passes signal-to-noise 2 in any
-  image, which is common for bright or saturated stars. Give null then. An image with no passing
-  pixel is left out of the average.
+- **`centroid_offset_px`** is null when no image has at least 3 difference-image pixels above
+  signal-to-noise 2, which is common for bright or saturated stars. Give null then. An image with
+  fewer than 3 passing pixels is left out of the average.
 - **`ls_peak_period_d` and `ls_peak_amplitude_ppm`** are checked only when the project computed its own
   value when it made the unit. Today it doesn't, so they are recorded unverified. Give them if you
   measured them, and null otherwise.

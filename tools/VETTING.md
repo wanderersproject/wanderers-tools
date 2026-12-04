@@ -185,6 +185,14 @@ consider `needs_followup` with `high_resolution_imaging`.
      binary.
 5. **Shape and duration.** Is the dip V-shaped or flat-bottomed? Does the duration fit the star's
    density for that period?
+   - Far longer than expected points to a larger star, which may not be the target.
+   - Far shorter than expected (a ratio of 0.2–0.3) points to a grazing orbit, a wrong stellar radius,
+     or a different, smaller star. A grazing eclipse is often V-shaped and is a common eclipsing-binary
+     signature, so weigh it in test C.
+   - **Strongly pulsating or spotted stars:** fit and subtract the star's own periodic signal
+     (prewhitening) before judging the dip, and say so with the evidence name `prewhitened_depth`.
+     The six measurements are still the desk's plain box statistics on the normalised flux (see
+     DEFINITIONS.md), so measure them that way.
 6. **The companion's radius,** from the depth and the stellar radius.
    - The largest known planets reach about 2.1 Jupiter radii (about 23 Earth radii).
    - Allow 10–20% uncertainty in the stellar radius before ruling a planet out on size.

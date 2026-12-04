@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -717,7 +717,7 @@ def cmd_setup(args):
         raise ToolError("usage: setup")
     if sys.version_info < (3, 9):
         raise ToolError("Python 3.9 or newer is needed")
-    say(f"tool version {VERSION}, Python {sys.version.split()[0]}")
+    say(f"tool version {VERSION}, Python {sys.version.split()[0]} at {sys.executable} (set WANDERERS_PYTHON to use another)")
     empty = os.path.join(STATE, "empty")
     ensure_state()
     os.makedirs(empty, exist_ok=True)
@@ -1137,6 +1137,12 @@ def main(argv):
         return EXIT_USAGE
     try:
         return COMMANDS[argv[0]](argv[1:])
+    except BrokenPipeError:  # output piped into head or similar: stop quietly
+        try:
+            sys.stdout = open(os.devnull, "w")
+        except OSError:
+            pass
+        return EXIT_OK
     except Stop as s:
         if s.unit and UNIT_RE.match(s.unit):
             drop_unit(s.unit)
