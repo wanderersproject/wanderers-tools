@@ -179,6 +179,7 @@ def trapezoid_t14(lc, t0, period, dur):
 
 
 CENTROID_R = 3
+CENTROID_PEAK_SNR = 4
 
 
 def _num(v):
@@ -221,6 +222,9 @@ def centroid_offset(pixels):
         for p in passing:
             if peak is None or p[3] > peak[3]:
                 peak = p
+        # the strongest pixel must be clearly real where errors are given, or this image gives no centroid
+        if peak is None or (isinstance(e, list) and e and peak[3] < CENTROID_PEAK_SNR):
+            continue
         sw = sx = sy = 0.0
         npix = 0
         for x, y, v, _snr in passing:

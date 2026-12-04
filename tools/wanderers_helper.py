@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -1073,7 +1073,11 @@ def cmd_measure(args):
         raise ToolError("this unit's bundle has no lightcurve.csv; run `show` to unpack it again")
     task = info.get("task") or {}
     near = task.get("near_btjd") if isinstance(task.get("near_btjd"), (int, float)) else None
-    m = load_measure()
+    try:
+        m = load_measure()
+    except ImportError as ex:
+        raise ToolError(f"measure needs numpy, which this Python ({sys.executable}) doesn't have ({type(ex).__name__}). "
+                        "Set WANDERERS_PYTHON to the Python that setup found numpy in, and include it in every command.")
     values = m.compute(bdir, single=task.get("signal_type") == "single", near_btjd=near, quantity=task.get("quantity"))
     with open(os.path.join(unit_dir(unit), MEASURED_FILE), "w") as f:
         json.dump({"measure_version": m.MEASURE_VERSION, "values": values}, f, indent=1, sort_keys=True)

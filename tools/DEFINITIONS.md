@@ -57,7 +57,7 @@ The value counts, not the uncertainty you give: a large uncertainty does not wid
 | `secondary_depth_ppm` | As the measure quantity | 50%, or 3σ, or 50 ppm |
 | `ls_peak_period_d` | Period of the highest Lomb–Scargle peak of the out-of-transit light curve | 2% |
 | `ls_peak_amplitude_ppm` | Semi-amplitude of that peak | 50%, or 3σ, or 20 ppm |
-| `centroid_offset_px` | Distance in pixels from the target position to the weighted centroid of the difference image (positive pixels with signal-to-noise of 2 or more, within 3 px of the strongest such pixel; an image needs at least 3 of them), averaged over the images in `pixels.json` | 0.5 px, or 50% |
+| `centroid_offset_px` | Distance in pixels from the target position to the weighted centroid of the difference image (positive pixels with signal-to-noise of 2 or more, within 3 px of the strongest such pixel, which must reach signal-to-noise 4; an image needs at least 3 of them), averaged over the images in `pixels.json` | 0.5 px, or 50% |
 | `duration_vs_density_ratio` | Measured T14 divided by `13 h · (P / 365.25 d)^(1/3) · (ρ★/ρ☉)^(−1/3)`, with `ρ★/ρ☉ = mass_msun / radius_rsun³` from `star.json`. About 1 for a central transit on a circular orbit; well above 1 is too long for the star | 35%, or 0.2 |
 
 Details that decide close cases:

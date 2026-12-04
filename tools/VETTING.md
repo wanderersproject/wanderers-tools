@@ -41,6 +41,9 @@ instrumental or noise false alarms. Decide which, using only the bundle.
     - `ephemeris` also gives the catalogue values and how far apart the two ephemerides are at the
       end of the data.
     - Check them anyway: a refit can lock onto noise.
+    - `ephemeris.duration_at_grid_edge` true means the refit's duration hit the end of its search
+      range, so `duration_hours` may be off. Judge the duration by the desk's trapezoid T14 from
+      `measure` or your own fit, and cross-check the catalogue value.
   - **`used (full-phase search)` is a warning.** The catalogue ephemeris showed no transit, so the
     builder searched all phases and found the dip shown. It may not be the signal the candidate was
     alerted on.
