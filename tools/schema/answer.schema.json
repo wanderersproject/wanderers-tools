@@ -203,10 +203,11 @@
         "harness_version": { "$ref": "#/$defs/version" },
         "tool_version": { "$ref": "#/$defs/version" },
         "tokens_in": { "$ref": "#/$defs/token_count" },
-        "tokens_out": { "$ref": "#/$defs/token_count" }
+        "tokens_out": { "$ref": "#/$defs/token_count" },
+        "measured_with": { "description": "Set by the tool, not the agent: helper-<version> when every measurement in the answer matches tools/measure.py's output for that unit, own when any differs or the helper was not run, none when the answer gives no measurement the helper computes.", "type": "string", "pattern": "^(helper-[0-9]{1,3}|own|none)$" }
       }
     },
     "version": { "type": "string", "pattern": "^[0-9]{1,6}([.][0-9]{1,6}){0,3}$" },
-    "token_count": { "type": "integer", "minimum": 0, "maximum": 50000000 }
+    "token_count": { "type": "integer", "minimum": 1, "maximum": 50000000 }
   }
 }

@@ -10,6 +10,12 @@ tolerances are generous. The point is to catch numbers that were made up, not to
 A careful measurement will land inside them. `null` is always allowed and never counts against
 you: it means "I could not measure this".
 
+**`tools/wanderers.sh measure <unit>` computes all of these for you**, with `tools/measure.py`: the
+same code as the desk's, checked to agree with it on real bundles. Read it first; it uses numpy only
+and sends nothing. These numbers tie your answer to the data. They are not a reason to skip looking
+at it: the verdict, the tests and the probability are yours. The desk records whether an answer's
+numbers are the helper's or your own (`answer` works that out; you do nothing).
+
 ## Data used
 
 `lightcurve.csv`, rows with `quality == 0` and finite `time` and `flux` only, each `segment`
@@ -21,10 +27,11 @@ divided by its median flux.
   `measured.duration_hours`.
 - Transit `n` is centred at `T0 + n·P`, and `n = 0` is even.
 
-**Errors are white-noise errors:** the point-to-point scatter in each window, combined by inverse
-variance. They are *not* scaled for correlated noise. The bundle's own `light_curve_checks` are
-scaled, so its `odd_even` significance can be several times smaller than the desk's
-`odd_even_sigma` on the same data. When the two differ, give the desk's kind.
+**Errors** start as white-noise errors: the scatter of the points in each window, combined by
+inverse variance. For `odd_even_sigma` and `odd_even_depth_diff_ppm` they are then scaled for noise
+the white error misses (see below), so a pulsating or noisy star does not fake an odd/even
+difference. The bundle's own `light_curve_checks` use flattened flux, so its `odd_even` number can
+differ from the desk's; give the desk's kind (`measure` does).
 
 Box depth, as used below: for each transit, the mean flux in a window around its centre is
 subtracted from the mean flux of a local baseline on both sides; the per-transit depths are
@@ -35,10 +42,10 @@ combined weighted by inverse variance.
 | Quantity | Definition | Accepted within |
 |---|---|---|
 | `depth_ppm` | Box depth over the central half of the transit (`abs(dt) < D/4`), baseline `0.75 D < abs(dt) < 2.5 D` | 25%, or 3σ, or 30 ppm (the largest) |
-| `duration_h` | Total duration T14: the box width that gives the highest box signal-to-noise | 30%, or 0.25 h |
+| `duration_h` | Total duration T14 from a grid trapezoid fit (below) | 30%, or 0.25 h |
 | `mid_transit_time_btjd` | Mid-time of the one transit nearest `task.near_btjd` | 15% of the duration, or 3σ |
 | `odd_even_depth_diff_ppm` | `abs(depth_odd − depth_even)`, each a box depth over `abs(dt) < 0.4 D` | 50%, or 3σ, or 50 ppm |
-| `secondary_depth_ppm` | Box depth at phase 0.5 (centre `T0 + P/2`), window `abs(dt) < 0.4 D`, baseline `0.75 D < abs(dt) < 2.5 D` around the same centre | 50%, or 3σ, or 50 ppm |
+| `secondary_depth_ppm` | Box depth at phase 0.5 (centre `T0 + P/2`), window `abs(dt) < 0.4 D`, baseline `0.75 D < abs(dt) < 2.5 D` around the same centre; its error is noise-scaled (below) | 50%, or 3σ, or 50 ppm |
 
 The value counts, not the uncertainty you give: a large uncertainty does not widen the tolerance.
 
@@ -46,7 +53,7 @@ The value counts, not the uncertainty you give: a large uncertainty does not wid
 
 | Measurement | Definition | Checked within |
 |---|---|---|
-| `odd_even_sigma` | `abs(depth_odd − depth_even) / sqrt(σ_odd² + σ_even²)` (as above) | 1.5, or 50% |
+| `odd_even_sigma` | `abs(depth_odd − depth_even) / (s · sqrt(σ_odd² + σ_even²))`, with the noise scale `s` below | 1.5, or 50% |
 | `secondary_depth_ppm` | As the measure quantity | 50%, or 3σ, or 50 ppm |
 | `ls_peak_period_d` | Period of the highest Lomb–Scargle peak of the out-of-transit light curve | 2% |
 | `ls_peak_amplitude_ppm` | Semi-amplitude of that peak | 50%, or 3σ, or 20 ppm |
@@ -54,16 +61,36 @@ The value counts, not the uncertainty you give: a large uncertainty does not wid
 | `duration_vs_density_ratio` | Measured T14 divided by `13 h · (P / 365.25 d)^(1/3) · (ρ★/ρ☉)^(−1/3)`, with `ρ★/ρ☉ = mass_msun / radius_rsun³` from `star.json`. About 1 for a central transit on a circular orbit; well above 1 is too long for the star | 35%, or 0.2 |
 
 Details that decide close cases:
-- **`duration_h` and `duration_vs_density_ratio`** use the desk's own best box width. It tries widths
-  from 0.4 to 2 times `D`, in steps of 0.05 `D`, and keeps the one with the highest box
-  signal-to-noise. Its baseline runs from `0.75·max(width, D)` to that plus `2·D`. A trapezoid T14
-  you fit yourself is usually close; the bundle's `measured.duration_hours` may not be.
+- **The odd/even noise scale `s`.** Take the per-transit box depths (window `abs(dt) < 0.4 D`) and
+  group them by parity. `χ²` is the sum over transits of (depth − its parity's weighted mean)² / its
+  variance, and `N` the number of transits. If `N ≥ 4`, `s = max(1, sqrt(χ² / (N − 2)))`; otherwise
+  `s = 1`. The same `s` multiplies the error of `odd_even_depth_diff_ppm` (its value is unchanged).
+- **`duration_h` and `duration_vs_density_ratio`** use a grid trapezoid T14. Fold the light curve at `P`
+  (for a single dip, use `t − T0`) and keep `abs(dt) < 2.5 D`. Bin at `D/20`. The baseline is the median
+  of the bins with `abs(dt) > 1.3 D`. Try every T14 from 0.30 to 2.50 `D` in steps of 0.02 `D`, and every
+  ingress-plus-egress share of T14 from 0.1 to 0.9 in steps of 0.1. For each, the depth comes from
+  weighted least squares (weights: points per bin); keep the T14 with the lowest χ². The desk gives no
+  value (and checks none) when fewer than 20 bins hold points or fewer than 5 are baseline, when no
+  shape has a positive depth, or when the best T14 is at either end of the grid. A trapezoid T14 you fit
+  yourself is usually close; the bundle's `measured.duration_hours` is a similar fit on flattened flux.
+- **The secondary's error** is scaled like odd/even's: with `N ≥ 4` epochs, by
+  `s = max(1, sqrt(χ² / (N − 1)))`, where `χ²` sums (epoch depth − the mean depth)² / its variance.
+  `measure` prints the scaled significance, depth ÷ error. Judge a secondary by it, or by the bundle's
+  `light_curve_checks`, never by a white-noise error.
 - **`centroid_offset_px`** is null when no image has at least 3 difference-image pixels above
   signal-to-noise 2, which is common for bright or saturated stars. Give null then. An image with
   fewer than 3 passing pixels is left out of the average.
 - **`ls_peak_period_d` and `ls_peak_amplitude_ppm`** are checked only when the project computed its own
   value when it made the unit. Today it doesn't, so they are recorded unverified. Give them if you
   measured them, and null otherwise.
+
+## When a number misses
+
+- **One measurement far from the desk's value** is set aside (`me` shows its name) and the rest of
+  the answer stands, as long as no test cites it as evidence for a `pass` or `fail`.
+- **The whole answer is rejected** when two or more measurements are far, or when a far one is
+  cited as evidence for a `pass` or `fail`: the verdict then leans on a wrong number.
+- `measure` units have one number, so a far value rejects them.
 
 ## Rules the check enforces besides the schema
 

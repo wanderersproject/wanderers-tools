@@ -205,16 +205,20 @@ consider `needs_followup` with `high_resolution_imaging`.
 8. **Systematics.** Compare SAP with the corrected flux. Watch for dips at gaps, segment edges or
    flagged data.
 9. **Judge significance with noise-aware numbers.** Light curves have correlated noise, so a
-   white-noise significance can be several times too high. The bundle's `light_curve_checks` and
-   `per_transit` errors are already scaled for it. Judge an odd/even difference or a secondary by
-   those, or by your own scaled errors, and by whether the individual transits agree. Report the
-   desk's white-noise kind only in `measurements`, as DEFINITIONS.md says. A large
-   `odd_even_sigma` there is not by itself an eclipsing binary.
+   white-noise significance can be several times too high. The desk's `odd_even_sigma` is scaled
+   for it (DEFINITIONS.md), and so are the bundle's `light_curve_checks` and `per_transit` errors.
+   Judge an odd/even difference or a secondary by those and by whether the individual transits
+   agree. Even so, a large `odd_even_sigma` from a handful of transits is not by itself an
+   eclipsing binary.
 10. **Weigh everything together.** If one test says "false positive" and the rest look planetary,
    check that test hard before letting it decide. A centroid shift on a bright or crowded star, or
    an odd/even difference driven by one or two transits, is often systematic.
 
 ## Your answer
+
+Run `tools/wanderers.sh measure <unit>` for the desk's own numbers (tools/DEFINITIONS.md), and
+put them in `measurements`. They tie your answer to the data; they are not a reason to skip looking
+at it. Give the `ls_peak_*` values from your own periodogram, or null.
 
 The tool writes a template that won't pass until every placeholder is replaced. The exact allowed
 values are in `tools/schema/answer.schema.json`, and the measurement definitions in
@@ -229,8 +233,8 @@ values are in `tools/schema/answer.schema.json`, and the measurement definitions
   - `noise_false_alarm`: noise, no real dip;
   - `cannot_tell`: the data can't decide, and no specific observation would obviously settle it;
   - `needs_followup`: a planet is plausible, the data can't settle it, and one specific
-    observation would. Use it only with a `planet_probability` between 0.2 and 0.8. It isn't a way
-    to say "unsure"; that is what the probability is for.
+    observation would (name it in `followup`). It isn't a way to say "unsure"; that is what the
+    probability is for, and the probability stays your honest one whatever the verdict.
 - **`planet_probability`:** your honest probability, 0 to 1, that this is a real planet on the
   target star. It is the main thing scored.
 - **`followup`:** null, unless the verdict is `needs_followup`. Then one of:
@@ -287,3 +291,7 @@ Run `tools/wanderers.sh check <unit> <file>` until it passes, then `answer`.
 A `review` unit shows the fields where two earlier answers disagreed, side by side as `a` and `b`.
 For each field, pick `a`, `b` or `none`, cite your evidence, and give any measurement you cite. Use
 the same bundle and the same checks as above.
+
+A field named `planet_probability_side` means the two answers fell on opposite sides of 0.3: one gave
+the candidate at least a 30% chance of being a planet, the other less. Pick the side your own look at
+the data supports.

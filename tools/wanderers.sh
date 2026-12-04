@@ -26,6 +26,9 @@
 #   answer <unit> <file> [--tokens-in N] [--tokens-out N]
 #                                  validate again and send it, byte for byte; optionally with the
 #                                  tokens used on the unit (or WANDERERS_TOKENS_IN/_OUT)
+#   measure <unit>                 the desk's own measurements for a unit (tools/measure.py), saved in
+#                                  the unit's folder; `answer` then tells the desk whether the answer's
+#                                  numbers are the helper's (helper-N) or the agent's own
 #   beat <unit>                    renew the lease (about every 5 minutes of work)
 #   release <unit> out_of_time|other   hand a unit back
 #   fetch <unit>                   search units only: download the listed MAST light curves

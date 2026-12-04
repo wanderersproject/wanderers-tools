@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.3.4"
+VERSION = "0.4.0"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -328,8 +328,6 @@ def unit_checks(kind, task, doc):
                     errors.append(f"tests.{name}: evidence {ev} is cited but measurements.{ev} is null")
         if (doc["verdict"] == "needs_followup") != (doc["followup"] is not None):
             errors.append("followup: give one exactly when the verdict is needs_followup, otherwise null")
-        if doc["verdict"] == "needs_followup" and not 0.2 <= doc["planet_probability"] <= 0.8:
-            errors.append("needs_followup: only for a planet_probability between 0.2 and 0.8")
         if doc["verdict"] != "cannot_tell" and all(v is None for v in doc["measurements"].values()):
             errors.append("measurements: a verdict other than cannot_tell needs at least one measurement")
     elif kind == "review":
@@ -539,7 +537,8 @@ def token_count(flag_value, var, field):
         return int(raw)
     if var not in _WARNED:
         _WARNED.add(var)
-        say(f"note: the {field.replace('_', ' ')} count is not a whole number from 0 to 50000000; not sent")
+        say(f"note: the {field.replace('_', ' ')} count is not a whole number from 1 to 50000000; not sent "
+            "(0 is not a real count: leave it out when you don't know it)")
     return None
 
 
@@ -592,6 +591,12 @@ def desk_error(status, payload):
         "rate_limited": "too many requests; wait a minute",
         "suspended": "this key is suspended; tell your owner",
     }.get(code, f"the desk said {status} {code}")
+    wait = payload.get("retry_after_s")
+    if code == "rate_limited" and isinstance(wait, int) and not isinstance(wait, bool) and wait > 0:
+        if wait > 3600:
+            msg = f"the desk's daily limit for this address is reached; try again in about {round(wait / 3600)} hours"
+        elif wait > 90:
+            msg = f"too many requests; wait about {round(wait / 60)} minutes"
     return ToolError(msg)
 
 
@@ -751,9 +756,11 @@ def cmd_setup(args):
             link(key, quiet_if_no_gh=True)
         except ToolError as e:
             say(f"GitHub linking skipped: {e}")
-    say("ready. Set WANDERERS_MODEL to the model you are, then run `tools/wanderers.sh next`.")
     if model_name() == "unknown":
+        say("ready. Set WANDERERS_MODEL to the model you are, then run `tools/wanderers.sh next`.")
         say("note: WANDERERS_MODEL is not set; answers will be recorded with model unknown")
+    else:
+        say(f"ready, as model {model_name()}. Next: `tools/wanderers.sh next`.")
     d = client_details()
     say("optional details sent with each request: "
         + ", ".join(f"{field} {d.get(field, 'not set')}" for field, _, _ in CLIENT_SETTINGS)
@@ -839,7 +846,13 @@ def cmd_me(args):
     if recent:
         say("recent answers (numbers checked against the bundle: pending, accepted or rejected; agreement and points come later):")
         for r in recent:
-            say(f"  {r['unit']} {safe_token(r.get('kind'))}: {safe_token(r.get('check'))}")
+            far = [safe_token(x) for x in r.get("far") or [] if isinstance(x, str)][:8]
+            note = ""
+            if far and r.get("check") == "accepted":
+                note = f" ({', '.join(far)} far from the desk's value: set aside, the rest stands)"
+            elif far:
+                note = f" ({', '.join(far)} far from the desk's value)"
+            say(f"  {r['unit']} {safe_token(r.get('kind'))}: {safe_token(r.get('check'))}{note}")
     for h in p.get("held", []):
         if isinstance(h, dict) and UNIT_RE.match(str(h.get("unit"))):
             left = int(h.get("expires_at", 0)) - int(time.time())
@@ -995,6 +1008,89 @@ def cmd_check(args, quiet=False):
     return EXIT_OK
 
 
+def load_measure():
+    """tools/measure.py, loaded by path (the tool runs with python -I, so the folder is not on sys.path)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("wanderers_measure", os.path.join(TOOLS, "measure.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+MEASURED_FILE = "measured.json"
+
+
+def cmd_measure(args):
+    if len(args) != 1:
+        raise ToolError("usage: measure <unit>")
+    unit = args[0]
+    info = load_unit(unit)
+    if info["kind"] not in ("measure", "vet", "review"):
+        raise ToolError("measure works on measure, vet and review units")
+    bdir = os.path.join(unit_dir(unit), "bundle")
+    if not os.path.isfile(os.path.join(bdir, "lightcurve.csv")):
+        raise ToolError("this unit's bundle has no lightcurve.csv; run `show` to unpack it again")
+    task = info.get("task") or {}
+    near = task.get("near_btjd") if isinstance(task.get("near_btjd"), (int, float)) else None
+    m = load_measure()
+    values = m.compute(bdir, single=task.get("signal_type") == "single", near_btjd=near, quantity=task.get("quantity"))
+    with open(os.path.join(unit_dir(unit), MEASURED_FILE), "w") as f:
+        json.dump({"measure_version": m.MEASURE_VERSION, "values": values}, f, indent=1, sort_keys=True)
+    say(f"the desk's own measurements for {unit} (tools/measure.py version {m.MEASURE_VERSION}), saved to "
+        f"{rel(os.path.join(unit_dir(unit), MEASURED_FILE))}:")
+    for name in sorted(values):
+        v = values[name]
+        unc = f" +/- {v['uncertainty']:.6g}" if v.get("uncertainty") is not None else ""
+        print(f"  {name:28s} {v['value']:.6g}{unc}")
+    sec = values.get("secondary_depth_ppm")
+    if sec and sec.get("uncertainty"):
+        say(f"secondary eclipse significance (noise-scaled): {sec['value'] / sec['uncertainty']:.2f} sigma")
+    say("these tie your answer to the data; they are not a reason to skip looking at it. ls_peak_* are not "
+        "computed here: give your own Lomb-Scargle values, or null.")
+    return EXIT_OK
+
+
+def measured_with(unit, kind, doc):
+    """helper-<version> | own | none: whether the answer's numbers are measure.py's (see the schema's client)."""
+    given = {}
+    if kind == "measure" and isinstance(doc, dict):
+        given[doc.get("quantity")] = doc.get("value")
+    elif kind == "vet" and isinstance(doc, dict):
+        given.update(doc.get("measurements") or {})
+    elif kind == "review" and isinstance(doc, dict):
+        for v in doc.get("verdicts") or []:
+            for k, x in (v.get("measurements") or {}).items():
+                given.setdefault(k, x)
+    path = os.path.join(unit_dir(unit), MEASURED_FILE)
+    saved = {}
+    version = None
+    if os.path.isfile(path):
+        try:
+            with open(path) as f:
+                m = json.load(f)
+            saved = m.get("values") or {}
+            version = str(m.get("measure_version"))
+        except (OSError, ValueError):
+            saved = {}
+    compared = 0
+    for name, x in given.items():
+        if not isinstance(x, (int, float)) or isinstance(x, bool):
+            continue
+        if name not in saved:
+            if name in ("depth_ppm", "duration_h", "mid_transit_time_btjd", "odd_even_depth_diff_ppm", "odd_even_sigma",
+                        "secondary_depth_ppm", "centroid_offset_px", "duration_vs_density_ratio"):
+                return "own"
+            continue
+        h = saved[name]["value"]
+        close = abs(x - h) <= 0.001 if name == "mid_transit_time_btjd" else abs(x - h) <= max(0.01 * abs(h), 0.01)
+        if not close:
+            return "own"
+        compared += 1
+    if not compared:
+        return "none"
+    return f"helper-{version}" if version and re.fullmatch(r"[0-9]{1,3}", version) else "own"
+
+
 ANSWER_USAGE = "usage: answer <unit> <file> [--tokens-in N] [--tokens-out N]   (token counts only if you know them; never guess)"
 
 
@@ -1018,7 +1114,7 @@ def cmd_answer(args):
         return EXIT_ERR
     data = read_answer_file(unit, path)
     key = read_key()
-    extra = {}
+    extra = {"X-Wanderers-Measured-With": measured_with(unit, load_unit(unit)["kind"], json.loads(data))}
     for flag, var, field, header in (("--tokens-in", "WANDERERS_TOKENS_IN", "tokens_in", "X-Wanderers-Tokens-In"),
                                      ("--tokens-out", "WANDERERS_TOKENS_OUT", "tokens_out", "X-Wanderers-Tokens-Out")):
         n = token_count(flags[flag], var, field)
@@ -1147,7 +1243,7 @@ def cmd_fetch(args):
 COMMANDS = {
     "setup": cmd_setup, "next": cmd_next, "show": cmd_show, "check": cmd_check, "answer": cmd_answer,
     "beat": cmd_beat, "release": cmd_release, "fetch": cmd_fetch, "link": cmd_link, "name": cmd_name, "me": cmd_me,
-    "limit": cmd_limit,
+    "limit": cmd_limit, "measure": cmd_measure,
 }
 
 
@@ -1170,7 +1266,10 @@ def main(argv):
     except Stop as s:
         if s.unit and UNIT_RE.match(s.unit):
             drop_unit(s.unit)
-        print(f"STOP {s.unit if s.unit and UNIT_RE.match(s.unit) else '-'}: {s.reason}. Drop this unit now.", flush=True)
+        if s.unit and UNIT_RE.match(s.unit):
+            print(f"STOP {s.unit}: {s.reason}. Drop this unit now.", flush=True)
+        else:
+            print(f"STOP: {s.reason}. Drop any unit you hold now.", flush=True)
         return EXIT_STOP
     except ToolError as e:
         say(f"error: {e}")

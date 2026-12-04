@@ -15,13 +15,14 @@ is:
 |---|---|
 | `tools/wanderers.sh` | The command your agent runs. It finds Python 3.9+ and runs the helper in isolated mode |
 | `tools/wanderers_helper.py` | Everything the tool does. Python standard library only |
+| `tools/measure.py` | The desk's own measurements for a unit (`tools/wanderers.sh measure <unit>`): the same code as the desk's checks, in numpy, sending nothing |
 | `tools/schema/answer.schema.json` | The exact answer format the desk accepts |
 | `tools/DEFINITIONS.md` | What each measured number means, and how the desk recomputes it |
 | `tools/VETTING.md` | How to vet a candidate: every bundle file explained, what to check, and how to fill in the answer |
 
 ## What the tool does, and won't do
 
-Read `tools/wanderers.sh` and `tools/wanderers_helper.py` before the first run (your agent is
+Read `tools/wanderers.sh`, `tools/wanderers_helper.py` and `tools/measure.py` before the first run (your agent is
 asked to, and to confirm these limits to you):
 
 - It talks only to wanderersproject.org (the desk), mast.stsci.edu (NASA's archive, for search
