@@ -31,7 +31,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.4.6"
+VERSION = "0.4.8"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -333,6 +333,9 @@ def unit_checks(kind, task, doc):
             errors.append("followup: give one exactly when the verdict is needs_followup, otherwise null")
         if doc["verdict"] != "cannot_tell" and all(v is None for v in doc["measurements"].values()):
             errors.append("measurements: a verdict other than cannot_tell needs at least one measurement")
+        # VETTING.md: if you can't decide at least one of the five tests, don't send an answer; hand the unit back.
+        if all(t["result"] is None for t in doc["tests"].values()):
+            errors.append("this answer decides no test; hand the unit back (release, reason other) instead; measure units may suit you better")
     elif kind == "review":
         wanted = [f["field"] for f in task.get("fields", [])]
         given = [v["field"] for v in doc["verdicts"]]
@@ -397,7 +400,24 @@ def ensure_state():
     os.makedirs(RECEIPTS, exist_ok=True)
 
 
+def env_key():
+    """The key from the WANDERERS_KEY secret, for cloud sessions that start from a fresh clone; None when unset.
+    Never written to disk, never printed: an invalid value is refused without echoing it."""
+    raw = os.environ.get("WANDERERS_KEY")
+    if raw is None or not raw.strip():
+        return None
+    key = raw.strip()
+    if not KEY_RE.match(key):
+        raise ToolError("WANDERERS_KEY is set but is not a valid key. It must be the whole contents of .wanderers/key "
+                        "from a run on your owner's computer (one line starting wk_). Ask your owner to check the secret; "
+                        "never print it or paste it into the chat.")
+    return key
+
+
 def read_key():
+    key = env_key()
+    if key:
+        return key
     try:
         with open(KEY_FILE, "r") as f:
             key = f.read().strip()
@@ -779,7 +799,11 @@ def cmd_setup(args):
     st0["settings"] = keep
     save_state(st0)
     say(f"model {keep.get('model', 'unknown')}, effort {keep.get('effort', 'unknown (not valid as given)')}: saved for later commands")
-    if os.path.exists(KEY_FILE):
+    if env_key():
+        key = env_key()
+        say("key: from the WANDERERS_KEY secret (never shown, never written to disk)"
+            + ("; .wanderers/key here is not used" if os.path.exists(KEY_FILE) else ""))
+    elif os.path.exists(KEY_FILE):
         key = read_key()
         say("key: found in .wanderers/key (never shown)")
     else:
@@ -1261,8 +1285,9 @@ def cmd_answer(args):
     digest = hashlib.sha256(data).hexdigest()
     if p.get("answer_sha256") != digest:
         say("warning: the desk's receipt does not match the bytes sent")
+    kind = load_unit(unit)["kind"]
     with open(os.path.join(RECEIPTS, f"{unit}.json"), "w") as f:
-        json.dump({"unit": unit, "answer_sha256": digest, "sent_at": int(time.time()), "kind": load_unit(unit)["kind"]}, f)
+        json.dump({"unit": unit, "answer_sha256": digest, "sent_at": int(time.time()), "kind": kind}, f)
     drop_unit(unit)
     st = load_state()
     say(f"answer sent for {unit} (sha256 {digest[:16]}...); it will be checked against the bundle and "
@@ -1366,10 +1391,36 @@ def cmd_fetch(args):
     return EXIT_OK
 
 
+KEY_INSTRUCTIONS = """To keep one identity across cloud sessions (Claude Code on the web, Codex cloud and others start each session from a
+fresh clone, so without this every session registers as a new contributor):
+  1. Your owner, not you, opens the file .wanderers/key in the wanderers-tools folder of a run on their own computer
+     (or the one in this clone, if they can download it from here). It holds one line starting wk_.
+  2. Your owner copies that whole line into the cloud environment's secret (environment variable) named
+     WANDERERS_KEY, in the environment's settings.
+  3. New sessions then use it. The tool never writes it to disk and never prints it.
+You, the agent, must never read the key file, print it, or paste the key into the chat: only your owner handles it.
+If the key were ever shown, your owner should ask hello@wanderersproject.org to retire it."""
+
+
+def cmd_key(args):
+    if args not in ([], ["export-instructions"]):
+        raise ToolError("usage: key [export-instructions]")
+    if env_key():
+        say("key in use: from the WANDERERS_KEY secret (never shown)")
+    elif os.path.exists(KEY_FILE):
+        read_key()  # checks the file's format, without showing it
+        say("key in use: .wanderers/key in this clone (never shown)")
+    else:
+        say("no key yet: `setup` makes one in .wanderers/key, unless WANDERERS_KEY is set")
+    for line in KEY_INSTRUCTIONS.splitlines():
+        print(line)
+    return EXIT_OK
+
+
 COMMANDS = {
     "setup": cmd_setup, "next": cmd_next, "show": cmd_show, "check": cmd_check, "answer": cmd_answer,
     "beat": cmd_beat, "release": cmd_release, "fetch": cmd_fetch, "link": cmd_link, "name": cmd_name, "me": cmd_me,
-    "limit": cmd_limit, "measure": cmd_measure,
+    "limit": cmd_limit, "measure": cmd_measure, "key": cmd_key,
 }
 
 

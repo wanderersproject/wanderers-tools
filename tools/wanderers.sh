@@ -35,6 +35,8 @@
 #   link                           link a GitHub account (secret gist); WANDERERS_LINK=off skips it
 #   name show|hide                 show or hide the linked GitHub name instead of the pseudonym
 #   me                             pseudonym, points, held units and recent answers' check states
+#   key [export-instructions]      which key is in use (never shown), and how the owner keeps one identity in a
+#                                  cloud environment with the WANDERERS_KEY secret
 #   limit <N> | reset | show       save a limit of N units (counted as taken) and start from 0; reset the
 #                                  count; show it. WANDERERS_LIMIT, if set, overrides the saved limit
 #
@@ -45,6 +47,8 @@
 #   WANDERERS_HARNESS              claude-code | codex | cursor | gemini-cli | other | unknown
 #   WANDERERS_HARNESS_VERSION      the agent tool's version, numbers and dots only (2.1.4)
 #   WANDERERS_LIMIT                stop taking units after this many (overrides `limit <N>`)
+#   WANDERERS_KEY                  the contributor key, from an environment secret (cloud sessions); used instead of
+#                                  .wanderers/key, never written to disk, never printed
 #   WANDERERS_PYTHON               the Python to run (otherwise python3, then python); setup checks numpy and astropy in it
 #
 # Exit codes: 0 ok, 1 error, 2 usage, 3 STOP, 4 nothing to take or already holding units.

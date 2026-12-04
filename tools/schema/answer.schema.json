@@ -199,7 +199,7 @@
       "additionalProperties": false,
       "properties": {
         "effort": { "enum": ["low", "medium", "high", "xhigh", "max", "unknown"] },
-        "harness": { "enum": ["claude-code", "codex", "cursor", "gemini-cli", "other", "unknown"] },
+        "harness": { "enum": ["claude-code", "codex", "cursor", "gemini-cli", "browser", "other", "unknown"] },
         "harness_version": { "$ref": "#/$defs/version" },
         "tool_version": { "$ref": "#/$defs/version" },
         "tokens_in": { "$ref": "#/$defs/token_count" },
