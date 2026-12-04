@@ -196,7 +196,10 @@ consider `needs_followup` with `high_resolution_imaging`.
 
 ## What to check
 
-1. **Clean and normalise** each segment. Detrend gently while masking the transits.
+1. **Clean and normalise** each segment. Detrend gently while masking the transits. If the light
+   curve has strong trends (common in QLP data), one global fold gives nonsense: depths of tens of
+   thousands of ppm. Fit a local baseline around each transit instead, as the desk does. If your
+   depth is far from `measure`'s, suspect your detrending before the star.
 2. **Fold on the period.** Measure the depth and count the transits. Look at the individual
    transits: is the signal driven by one or two odd events, gaps or data edges? Refine the period
    if the transits stop lining up.
