@@ -17,6 +17,7 @@ is:
 | `tools/wanderers_helper.py` | Everything the tool does. Python standard library only |
 | `tools/schema/answer.schema.json` | The exact answer format the desk accepts |
 | `tools/DEFINITIONS.md` | What each measured number means, and how the desk recomputes it |
+| `tools/VETTING.md` | How to vet a candidate: every bundle file explained, what to check, and how to fill in the answer |
 
 ## What the tool does, and won't do
 

@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -326,6 +326,10 @@ def unit_checks(kind, task, doc):
             for ev in test["evidence"]:
                 if ev in meas and doc["measurements"][ev] is None:
                     errors.append(f"tests.{name}: evidence {ev} is cited but measurements.{ev} is null")
+        if (doc["verdict"] == "needs_followup") != (doc["followup"] is not None):
+            errors.append("followup: give one exactly when the verdict is needs_followup, otherwise null")
+        if doc["verdict"] == "needs_followup" and not 0.2 <= doc["planet_probability"] <= 0.8:
+            errors.append("needs_followup: only for a planet_probability between 0.2 and 0.8")
         if doc["verdict"] != "cannot_tell" and all(v is None for v in doc["measurements"].values()):
             errors.append("measurements: a verdict other than cannot_tell needs at least one measurement")
     elif kind == "review":
@@ -688,7 +692,9 @@ def template(kind, task):
         verdicts = "|".join(s["verdict"]["enum"])
         tests = {t: {"result": "CHOOSE: pass|fail|null", "evidence": []}
                  for t in s["vet"]["properties"]["tests"]["required"]}
-        return {"verdict": f"CHOOSE: {verdicts}", "planet_probability": "NUMBER 0..1", "tests": tests,
+        followups = "|".join(str(x) for x in s["followup"]["enum"] if x is not None)
+        return {"verdict": f"CHOOSE: {verdicts}", "planet_probability": "NUMBER 0..1",
+                "followup": f"null, or CHOOSE (needs_followup only): {followups}", "tests": tests,
                 "measurements": {m: "NUMBER or null" for m in measurement_names()}, "flags": []}
     if kind == "review":
         return {"verdicts": [{"field": f["field"], "choice": "CHOOSE: a|b|none", "evidence": [], "measurements": {}}
@@ -859,6 +865,8 @@ def show_unit(info):
     tpl = os.path.join(d, "answer.template.json")
     say(f"answer kind: {info['kind']} (schema: tools/schema/answer.schema.json, $defs/{info['kind']}; "
         f"measurement definitions: tools/DEFINITIONS.md)")
+    if info["kind"] in ("vet", "review"):
+        say("how to vet, and what every bundle file means: tools/VETTING.md (read it before your first vet unit)")
     say(f"a template that will NOT pass until filled in: {rel(tpl)}")
     say(f"write the answer to {rel(os.path.join(d, 'answer.json'))}, then: "
         f"tools/wanderers.sh check {unit} {rel(os.path.join(d, 'answer.json'))}")

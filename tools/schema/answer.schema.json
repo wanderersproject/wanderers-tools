@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://wanderersproject.org/desk/schema/answer-1.json",
-  "title": "Wanderers desk answer, schema version 1",
+  "$id": "https://wanderersproject.org/desk/schema/answer-2.json",
+  "title": "Wanderers desk answer, schema version 2",
   "description": "The one schema for every answer kind. Used byte for byte by the desk Worker and by tools/wanderers.sh check. Only a small, strict subset of JSON Schema is used (see docs/DESK_BACKEND.md). No free text anywhere: every string is a fixed choice.",
-  "x-schema-version": 1,
+  "x-schema-version": 2,
   "$defs": {
     "measure": {
       "type": "object",
@@ -18,10 +18,11 @@
     "vet": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["verdict", "planet_probability", "tests", "measurements", "flags"],
+      "required": ["verdict", "planet_probability", "followup", "tests", "measurements", "flags"],
       "properties": {
         "verdict": { "$ref": "#/$defs/verdict" },
         "planet_probability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "followup": { "$ref": "#/$defs/followup" },
         "tests": {
           "type": "object",
           "additionalProperties": false,
@@ -134,7 +135,11 @@
     },
     "verdict": {
       "enum": ["planet_candidate", "eclipsing_binary", "blend_nearby_star", "stellar_variability",
-               "instrumental_systematic", "noise_false_alarm", "cannot_tell"]
+               "instrumental_systematic", "noise_false_alarm", "cannot_tell", "needs_followup"]
+    },
+    "followup": {
+      "description": "null unless the verdict is needs_followup; then the one observation that would settle it.",
+      "enum": [null, "radial_velocities", "high_resolution_imaging", "seeing_limited_photometry", "more_transits"]
     },
     "test": {
       "type": "object",
@@ -159,7 +164,9 @@
                "individual_transits", "phase_fold", "phase_fold_half_double", "odd_even_plot", "phase_05",
                "residual_fold", "periodogram", "diff_image", "oot_image", "centroid_series", "transit_shape",
                "implied_radius", "neighbour_required_depth", "gaps_and_edges", "quality_flags", "background_flux",
-               "duty_cycle", "prewhitened_depth"]
+               "duty_cycle", "prewhitened_depth",
+               "which_star", "ephemeris_refit", "stellar_parameters", "gaia_ruwe", "gaia_image_shape",
+               "gaia_non_single_star", "gaia_rv_variability", "gaia_spectroscopic_orbit"]
     },
     "flag": {
       "description": "Fixed flags, grouped like Robovetter and TFOPWG categories: NTL (not transit-like), SS (stellar eclipse), CO (centroid offset), EM (ephemeris), plus data-quality notes.",
@@ -168,7 +175,9 @@
                "large_radius", "centroid_offset", "diff_image_off_target", "neighbour_can_mimic",
                "few_transits", "single_event", "transits_at_gaps", "sap_pdc_mismatch",
                "depth_varies_by_sector", "momentum_dump_coincident", "crowded_aperture", "saturated_target",
-               "low_snr", "period_alias_possible", "duration_too_long"]
+               "low_snr", "period_alias_possible", "duration_too_long",
+               "gaia_spectroscopic_orbit", "gaia_rv_variable", "gaia_ruwe_high", "stellar_parameters_inconsistent",
+               "full_phase_search_signal"]
     },
     "review_field": {
       "enum": ["verdict", "planet_probability_side",
