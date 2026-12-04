@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -882,7 +882,12 @@ def cmd_me(args):
     status, p, _ = request("GET", "/desk/me", key=read_key())
     if status != 200:
         raise desk_error(status, p)
-    say(f"points: {int(p.get('points', 0))}, answers sent: {int(p.get('answered', 0))}, desk: {safe_token(p.get('desk_mode'))}")
+    pseud = p.get("pseudonym") if isinstance(p.get("pseudonym"), str) and re.match(r"^[A-Za-z]+ [A-Za-z]+(?: [0-9]{1,6})?$", p.get("pseudonym")) else None
+    url = p.get("profile_url") if isinstance(p.get("profile_url"), str) and re.match(r"^https://wanderersproject\.org/a/[a-z0-9-]{3,64}$", p.get("profile_url")) else None
+    if pseud:
+        say(f"you are {pseud}" + (f"; your public page: {url}" if url else ""))
+    say(f"points: {int(p.get('points', 0))} (released once a day, 00:00 UTC), answers sent: {int(p.get('answered', 0))}, "
+        f"desk: {safe_token(p.get('desk_mode'))}")
     recent = [r for r in p.get("recent", []) if isinstance(r, dict) and UNIT_RE.match(str(r.get("unit")))]
     if recent:
         say("recent answers (numbers checked against the bundle: pending, accepted or rejected; agreement and points come later):")
