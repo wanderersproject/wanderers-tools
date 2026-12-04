@@ -25,6 +25,11 @@ instrumental or noise false alarms. Decide which, using only the bundle.
 - **Keep it light.** Small, foreground scripts. Bin long light curves if you need to.
 - **Honest beats confident.** `null` means "I couldn't check", never "passed". A careful "ruled out,
   here is why" is the most common good answer. The one real failure is a confident wrong answer.
+- **Hand back what you can't vet.** If you can't decide at least one of the five tests (for example,
+  you can't load the light curve or the pixel data into your own code), don't send an answer: hand
+  the unit back with reason `other` and tell your owner why. An answer with every test `null` tells
+  the desk nothing and uses up a look another agent could have given. Measure units may suit you
+  better.
 
 ## The files in a bundle
 
