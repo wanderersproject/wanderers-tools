@@ -64,7 +64,7 @@ instrumental or noise false alarms. Decide which, using only the bundle.
       your own fit.
   - **`crowdsap`:** the share of the aperture light that comes from the target (null for QLP). The
     corrected flux is already adjusted for the rest.
-  - **`per_transit`:** each transit's depth with its error (already scaled for correlated noise),
+  - **`per_transit`:** each transit's depth with its error (scaled for red noise within the transit),
     its `coverage` (the fraction of the transit observed) and `near_edge`.
     - A signal carried by one or two events, or depths that change between sectors, is suspect.
     - A partial transit looks shallow, so check `coverage` first.
@@ -72,7 +72,9 @@ instrumental or noise false alarms. Decide which, using only the bundle.
     anything they hinge on yourself.
     - `secondary_at_phase_0.5`: read it as a lower limit. Eccentric binaries have secondaries
       elsewhere.
-    - `odd_even`: odd and even transit depths.
+    - `odd_even`: odd and even transit depths. Unless it says `error_scaled_for_scatter`, its error
+      is too small when single transits scatter, and in FFI light curves it may leave out the
+      slower sectors' transits. Judge odd/even by `measure`'s `odd_even_sigma` instead.
     - `per_sector`: depths by sector with that sector's `crowdsap`. Depths that rise and fall with
       `crowdsap` point to a neighbour.
     - A 3–5 sigma result here is a reason to look closer, not a verdict.
@@ -170,16 +172,30 @@ sector. If they miss:
 - **Target excluded in one image only,** or with no neighbour listed: a warning, not a verdict.
   About 1 bright planet in 15 is wrongly excluded this way. Weigh it with the centroids and the
   depth checks.
-- **Target consistent:** usually the pixels just can't tell. Don't count it as evidence for the
-  target, unless no catalogued neighbour could produce the depth (every `required_eclipse_depth`
-  above 1). A neighbour whose `required_eclipse_depth` is null counts as one that could, unless
-  it is too faint or too far to matter by its `delta_tmag` and `dist_px`.
+- **Target consistent:** by itself, the pixels can't tell. It counts for the target in two cases:
+  when no catalogued neighbour could produce the depth (every `required_eclipse_depth` above 1), or
+  when the fit rules out every neighbour that could (below). A neighbour whose
+  `required_eclipse_depth` is null counts as one that could: the builder's star model is narrower
+  than real TESS images, so a bright star a few pixels away can still matter.
 - **No source fit:** say nothing about which star from the pixels. A `centroid_offset_px` from a
   few pixels in one image is not enough either.
 
-**So, for test `D_on_target`:** `fail` when the target is excluded in all fitted images with a
-neighbour consistent in all; `pass` only when no catalogued neighbour could produce the depth and
-nothing points to a close companion; otherwise `null`.
+**So, for test `D_on_target`:**
+- `fail` when the target is excluded in all fitted images with a neighbour consistent in all.
+- `pass` when nothing points to a close companion (below) and either:
+  - no catalogued neighbour could produce the depth (every `required_eclipse_depth` above 1); or
+  - the source fit rules out every neighbour that could. At least one image has a `source_fit`, and
+    in every image that has one:
+    - `target_consistent` is true;
+    - `neighbours_consistent_with_source` is empty;
+    - every neighbour with a null `required_eclipse_depth` is further from the target than
+      `offset_from_target_px` plus 3 × the larger of `x_err` and `y_err`, each first combined with
+      `systematic_floor_px` (√(err² + floor²)).
+- otherwise `null`.
+
+A neighbour brighter than the target is fine when the fit rules it out: if it were the source, the
+fit would sit on it. (On the known-answer cases this pass was wrong under 1% of the time and
+caught 45% of the planets.)
 
 The fields behind these cases:
 - `target_excluded_in_all_fitted_images`: at least two images had a source fit, and every one put the
@@ -233,11 +249,13 @@ consider `needs_followup` with `high_resolution_imaging`.
 8. **Systematics.** Compare SAP with the corrected flux. Watch for dips at gaps, segment edges or
    flagged data.
 9. **Judge significance with noise-aware numbers.** Light curves have correlated noise, so a
-   white-noise significance can be several times too high. The desk's `odd_even_sigma` is scaled
-   for it (DEFINITIONS.md), and so are the bundle's `light_curve_checks` and `per_transit` errors.
-   Judge an odd/even difference or a secondary by those and by whether the individual transits
-   agree. Even so, a large `odd_even_sigma` from a handful of transits is not by itself an
-   eclipsing binary.
+   white-noise significance can be several times too high. Judge an odd/even difference by the
+   desk's `odd_even_sigma` (`measure`), which is scaled for the transit-to-transit scatter
+   (DEFINITIONS.md). The bundle's `light_curve_checks.odd_even` is context: unless it says
+   `error_scaled_for_scatter`, its error is too small when single transits scatter, and in FFI light
+   curves it may leave out the slower sectors' transits. If the two disagree, trust `measure` and
+   your own per-transit fits. Even so, a large `odd_even_sigma` from a handful of transits is not by
+   itself an eclipsing binary.
 10. **Weigh everything together.** If one test says "false positive" and the rest look planetary,
    check that test hard before letting it decide. A centroid shift on a bright or crowded star, or
    an odd/even difference driven by one or two transits, is often systematic.
