@@ -130,7 +130,8 @@ instrumental or noise false alarms. Decide which, using only the bundle.
   - `reference`: the largest velocity spread a 13 or 80 Jupiter-mass companion could cause at this
     period, plus the synchronous rotation speed.
     - Variable, with a spread well above the 13 Jupiter-mass value: strong evidence of a stellar or
-      brown-dwarf companion.
+      brown-dwarf companion, **except on a fast rotator** (next point), where it is only a hint
+      whatever its size. Rotation wins when the two disagree.
     - Below it: says nothing, because Gaia can't see planets this way.
   - **Rotation.** Fast rotation (`line_broadening_kms` above about 20) is normal for hot or evolved
     stars and makes Gaia's velocity variability unreliable there. On such a star, treat even a large
@@ -139,6 +140,20 @@ instrumental or noise false alarms. Decide which, using only the bundle.
   - `ruwe`: above about 1.4 suggests an unresolved companion within about an arcsecond. The signal
     may be on it, and the depth diluted. `ipd_frac_multi_peak` above a few is a mild sign of a close
     neighbour; above 10 is a strong one.
+
+## When the transits don't line up
+
+Sometimes the dips miss the bundle's ephemeris in some sectors by hours: transit timing variations, or
+an ephemeris that has drifted. Check `individual_transits` against the predicted times in every
+sector. If they miss:
+- **The desk's numbers for those sectors are measured at the wrong times,** and so are the difference
+  images in `pixels.json` if they come from them. `measure`'s depth, odd/even and centroid are then
+  unreliable; trust your own fits to the real dips, and leave test D null if the pixels came from the
+  missed sector.
+- **Don't call it noise or a false alarm for that reason.** Real dips of the expected depth that shift
+  in time are a planet-like signal (timing variations are a sign of another planet), or an eclipsing
+  binary's eccentric orbit. Judge by the dips you can see.
+- Cite `individual_transits` and `ephemeris_refit`, and say what you found in your tests' evidence.
 
 ## Which star
 
@@ -154,7 +169,12 @@ instrumental or noise false alarms. Decide which, using only the bundle.
   target, unless no catalogued neighbour could produce the depth (every `required_eclipse_depth`
   above 1). A neighbour whose `required_eclipse_depth` is null counts as one that could, unless
   it is too faint or too far to matter by its `delta_tmag` and `dist_px`.
-- **No source fit:** say nothing about which star from the pixels.
+- **No source fit:** say nothing about which star from the pixels. A `centroid_offset_px` from a
+  few pixels in one image is not enough either.
+
+**So, for test `D_on_target`:** `fail` when the target is excluded in all fitted images with a
+neighbour consistent in all; `pass` only when no catalogued neighbour could produce the depth and
+nothing points to a close companion; otherwise `null`.
 
 The fields behind these cases:
 - `target_excluded_in_all_fitted_images`: at least two images had a source fit, and every one put the

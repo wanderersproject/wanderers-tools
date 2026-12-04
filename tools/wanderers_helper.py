@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -748,7 +748,11 @@ def cmd_setup(args):
     save_state(st)
     say(f"registered as {pseud} ({'new' if status == 201 else 'existing'}); public page: {SITE}/a/{slug}")
     if os.environ.get("WANDERERS_LINK", "").lower() == "off":
-        say("GitHub linking: off (WANDERERS_LINK=off)")
+        st0 = load_state()
+        st0["link_off"] = True  # remembered: a later command without WANDERERS_LINK=off still won't link
+        save_state(st0)
+    if link_off():
+        say("GitHub linking: off (WANDERERS_LINK=off, remembered for later commands; WANDERERS_LINK=on undoes it)")
     elif st.get("linked"):
         say("GitHub linking: already linked")
     else:
@@ -810,8 +814,8 @@ def link(key, quiet_if_no_gh=False):
 def cmd_link(args):
     if args:
         raise ToolError("usage: link")
-    if os.environ.get("WANDERERS_LINK", "").lower() == "off":
-        raise ToolError("WANDERERS_LINK=off is set; not linking")
+    if link_off():
+        raise ToolError("linking is off (WANDERERS_LINK=off, now or at setup); not linking")
     link(read_key())
     return EXIT_OK
 
@@ -826,14 +830,51 @@ def cmd_name(args):
     return EXIT_OK
 
 
+def link_off():
+    """Linking is off when WANDERERS_LINK=off now, or when it was off at setup (remembered), unless WANDERERS_LINK=on."""
+    env = os.environ.get("WANDERERS_LINK", "").lower()
+    if env == "on":
+        return False
+    if env == "off":
+        return True
+    try:
+        return bool(load_state().get("link_off"))
+    except (OSError, ValueError):
+        return False
+
+
+def effective_limit(st):
+    """The unit limit: WANDERERS_LIMIT if set, else the one saved by `limit <N>`; None when there is none."""
+    env = os.environ.get("WANDERERS_LIMIT", "").strip()
+    if env:
+        if not re.fullmatch(r"[0-9]{1,4}", env):
+            raise ToolError("WANDERERS_LIMIT must be a whole number of units")
+        return int(env)
+    saved = st.get("limit")
+    return int(saved) if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 0 else None
+
+
 def cmd_limit(args):
-    if args != ["reset"]:
-        raise ToolError("usage: limit reset")
+    usage = "usage: limit <N> (save a limit of N units and start counting from 0) | limit reset | limit show"
+    if len(args) != 1:
+        raise ToolError(usage)
     ensure_state()
     st = load_state()
-    st["taken_this_limit"] = 0
+    if args[0] == "show":
+        lim = effective_limit(st)
+        say(f"limit: {lim if lim is not None else 'none set'}; units taken under it: {int(st.get('taken_this_limit', 0))}")
+        return EXIT_OK
+    if args[0] == "reset":
+        st["taken_this_limit"] = 0
+    elif re.fullmatch(r"[0-9]{1,4}", args[0]):
+        st["limit"] = int(args[0])
+        st["taken_this_limit"] = 0
+    else:
+        raise ToolError(usage)
     save_state(st)
-    say("unit count reset to 0 for WANDERERS_LIMIT")
+    lim = effective_limit(st)
+    say(f"unit count reset to 0; limit: {lim if lim is not None else 'none set'} (saved in .wanderers/state.json, so it "
+        "holds in every later command; WANDERERS_LIMIT, if set, overrides it)")
     return EXIT_OK
 
 
@@ -920,14 +961,11 @@ def cmd_next(args):
     key = read_key()
     ensure_state()
     st = load_state()
-    limit = os.environ.get("WANDERERS_LIMIT", "").strip()
-    if limit:
-        if not re.fullmatch(r"[0-9]{1,4}", limit):
-            raise ToolError("WANDERERS_LIMIT must be a whole number of units")
-        if int(st.get("taken_this_limit", 0)) >= int(limit):
-            say(f"limit reached: {st.get('taken_this_limit', 0)} unit(s) taken under WANDERERS_LIMIT={limit}. "
-                "Stop and report to your owner (`tools/wanderers.sh limit reset` starts a new count).")
-            return EXIT_NONE
+    limit = effective_limit(st)
+    if limit is not None and int(st.get("taken_this_limit", 0)) >= limit:
+        say(f"limit reached: {st.get('taken_this_limit', 0)} unit(s) taken under a limit of {limit} (units taken count, "
+            "answered or not). Stop and report to your owner (`tools/wanderers.sh limit reset` starts a new count).")
+        return EXIT_NONE
     status, p, _ = request("GET", "/desk/next" + ("?" + urllib.parse.urlencode(q) if q else ""), key=key)
     if status in (404, 409):
         code = safe_token(p.get("error"))
@@ -962,6 +1000,9 @@ def cmd_next(args):
             digest = download_bundle(unit, info, key)
         except ToolError:
             drop_unit(unit)
+            st = load_state()  # a unit that never arrived does not use up the limit
+            st["taken_this_limit"] = max(0, int(st.get("taken_this_limit", 0)) - 1)
+            save_state(st)
             raise
         say(f"bundle verified (sha256 {digest[:16]}...) and unpacked to {rel(os.path.join(d, 'bundle'))}/")
     with open(os.path.join(d, "answer.template.json"), "w") as f:
@@ -1038,15 +1079,42 @@ def cmd_measure(args):
         json.dump({"measure_version": m.MEASURE_VERSION, "values": values}, f, indent=1, sort_keys=True)
     say(f"the desk's own measurements for {unit} (tools/measure.py version {m.MEASURE_VERSION}), saved to "
         f"{rel(os.path.join(unit_dir(unit), MEASURED_FILE))}:")
-    for name in sorted(values):
-        v = values[name]
+    why = {
+        "duration_h": "no reliable trapezoid fit for this candidate",
+        "duration_vs_density_ratio": "no reliable trapezoid fit, or no stellar mass and radius",
+        "centroid_offset_px": "no difference image had 3 or more pixels above signal-to-noise 2 near its peak",
+        "odd_even_sigma": "not enough odd and even transits, or a single dip",
+        "secondary_depth_ppm": "a single dip, or no data at phase 0.5",
+        "depth_ppm": "too few points in and around the transits",
+        "mid_transit_time_btjd": "no transit found near the asked time",
+    }
+
+    def show(name):
+        v = values.get(name)
+        if v is None:
+            print(f"  {name:28s} none: {why.get(name, 'not computable here')}. Give null.")
+            return
         unc = f" +/- {v['uncertainty']:.6g}" if v.get("uncertainty") is not None else ""
         print(f"  {name:28s} {v['value']:.6g}{unc}")
+
+    if info["kind"] == "measure":
+        q = task.get("quantity")
+        say(f"your answer's value ({q}):")
+        show(q)
+    else:
+        say("for your answer's `measurements` (the six names it takes; ls_peak_* are yours to give, or null):")
+        for name in ("odd_even_sigma", "secondary_depth_ppm", "centroid_offset_px", "duration_vs_density_ratio"):
+            show(name)
+        print("  ls_peak_period_d             not computed here: your own Lomb-Scargle value, or null")
+        print("  ls_peak_amplitude_ppm        not computed here: your own Lomb-Scargle value, or null")
+        say("for reference only (not fields of a vet answer):")
+        for name in ("depth_ppm", "duration_h", "odd_even_depth_diff_ppm"):
+            show(name)
     sec = values.get("secondary_depth_ppm")
     if sec and sec.get("uncertainty"):
         say(f"secondary eclipse significance (noise-scaled): {sec['value'] / sec['uncertainty']:.2f} sigma")
-    say("these tie your answer to the data; they are not a reason to skip looking at it. ls_peak_* are not "
-        "computed here: give your own Lomb-Scargle values, or null.")
+    say("these tie your answer to the data; they are not a reason to skip looking at it. If the transits don't line up "
+        "with the ephemeris in some sectors, these numbers (and the difference images) are unreliable there: see VETTING.md.")
     return EXIT_OK
 
 

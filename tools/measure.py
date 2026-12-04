@@ -178,6 +178,9 @@ def trapezoid_t14(lc, t0, period, dur):
     return best[2] * dur
 
 
+CENTROID_R = 3
+
+
 def _num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
@@ -198,8 +201,7 @@ def centroid_offset(pixels):
         target = img.get("target")
         if not isinstance(d, list) or not target:
             continue
-        sw = sx = sy = 0.0
-        npix = 0
+        passing = []
         for y, row in enumerate(d):
             if not isinstance(row, list):
                 continue
@@ -213,10 +215,21 @@ def centroid_offset(pixels):
                         err = ev
                 if err is not None and v / err < 2:
                     continue
-                sw += v
-                sx += v * x
-                sy += v * y
-                npix += 1
+                passing.append((x, y, v, v / err if err is not None else v))
+        # only pixels within CENTROID_R of the strongest one count (stray edge noise can't drag the centroid)
+        peak = None
+        for p in passing:
+            if peak is None or p[3] > peak[3]:
+                peak = p
+        sw = sx = sy = 0.0
+        npix = 0
+        for x, y, v, _snr in passing:
+            if math.hypot(x - peak[0], y - peak[1]) > CENTROID_R:
+                continue
+            sw += v
+            sx += v * x
+            sy += v * y
+            npix += 1
         if sw > 0 and npix >= 3:
             offsets.append(math.hypot(sx / sw - float(target["x"]), sy / sw - float(target["y"])))
     if not offsets:
