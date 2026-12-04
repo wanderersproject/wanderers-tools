@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wanderersproject.org/desk/schema/answer-1.json",
+  "title": "Wanderers desk answer, schema version 1",
+  "description": "The one schema for every answer kind. Used byte for byte by the desk Worker and by tools/wanderers.sh check. Only a small, strict subset of JSON Schema is used (see docs/DESK_BACKEND.md). No free text anywhere: every string is a fixed choice.",
+  "x-schema-version": 1,
+  "$defs": {
+    "measure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["quantity", "value", "uncertainty"],
+      "properties": {
+        "quantity": { "$ref": "#/$defs/quantity" },
+        "value": { "type": "number", "minimum": -10000000, "maximum": 10000000 },
+        "uncertainty": { "type": "number", "minimum": 0, "maximum": 10000000 }
+      }
+    },
+    "vet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "planet_probability", "tests", "measurements", "flags"],
+      "properties": {
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "planet_probability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "tests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["A_signal_real", "B_not_variability", "C_not_eb_on_target", "D_on_target", "E_consistent"],
+          "properties": {
+            "A_signal_real": { "$ref": "#/$defs/test" },
+            "B_not_variability": { "$ref": "#/$defs/test" },
+            "C_not_eb_on_target": { "$ref": "#/$defs/test" },
+            "D_on_target": { "$ref": "#/$defs/test" },
+            "E_consistent": { "$ref": "#/$defs/test" }
+          }
+        },
+        "measurements": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["odd_even_sigma", "secondary_depth_ppm", "ls_peak_period_d", "ls_peak_amplitude_ppm",
+                       "centroid_offset_px", "duration_vs_density_ratio"],
+          "properties": {
+            "odd_even_sigma": { "$ref": "#/$defs/m_odd_even_sigma" },
+            "secondary_depth_ppm": { "$ref": "#/$defs/m_secondary_depth_ppm" },
+            "ls_peak_period_d": { "$ref": "#/$defs/m_ls_peak_period_d" },
+            "ls_peak_amplitude_ppm": { "$ref": "#/$defs/m_ls_peak_amplitude_ppm" },
+            "centroid_offset_px": { "$ref": "#/$defs/m_centroid_offset_px" },
+            "duration_vs_density_ratio": { "$ref": "#/$defs/m_duration_vs_density_ratio" }
+          }
+        },
+        "flags": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/flag" }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdicts"],
+      "properties": {
+        "verdicts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field", "choice", "evidence", "measurements"],
+            "properties": {
+              "field": { "$ref": "#/$defs/review_field" },
+              "choice": { "enum": ["a", "b", "none"] },
+              "evidence": { "$ref": "#/$defs/evidence_list" },
+              "measurements": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "odd_even_sigma": { "$ref": "#/$defs/m_odd_even_sigma" },
+                  "secondary_depth_ppm": { "$ref": "#/$defs/m_secondary_depth_ppm" },
+                  "ls_peak_period_d": { "$ref": "#/$defs/m_ls_peak_period_d" },
+                  "ls_peak_amplitude_ppm": { "$ref": "#/$defs/m_ls_peak_amplitude_ppm" },
+                  "centroid_offset_px": { "$ref": "#/$defs/m_centroid_offset_px" },
+                  "duration_vs_density_ratio": { "$ref": "#/$defs/m_duration_vs_density_ratio" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "search": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stars"],
+      "properties": {
+        "stars": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["tic", "status", "detections"],
+            "properties": {
+              "tic": { "type": "integer", "minimum": 1, "maximum": 10000000000 },
+              "status": { "enum": ["ok", "no_data", "error"] },
+              "detections": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["type", "period_d", "t0", "duration_h", "depth_ppm", "snr"],
+                  "properties": {
+                    "type": { "enum": ["periodic", "single"] },
+                    "period_d": { "type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1000 },
+                    "t0": { "type": "number", "minimum": 0, "maximum": 100000 },
+                    "duration_h": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
+                    "depth_ppm": { "type": "number", "minimum": 0, "maximum": 1000000 },
+                    "snr": { "type": "number", "minimum": 0, "maximum": 100000 }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "quantity": {
+      "enum": ["mid_transit_time_btjd", "depth_ppm", "duration_h", "odd_even_depth_diff_ppm", "secondary_depth_ppm"]
+    },
+    "verdict": {
+      "enum": ["planet_candidate", "eclipsing_binary", "blend_nearby_star", "stellar_variability",
+               "instrumental_systematic", "noise_false_alarm", "cannot_tell"]
+    },
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["result", "evidence"],
+      "properties": {
+        "result": { "enum": ["pass", "fail", null] },
+        "evidence": { "$ref": "#/$defs/evidence_list" }
+      }
+    },
+    "evidence_list": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/evidence" }
+    },
+    "evidence": {
+      "description": "Each name is a measurement in `measurements` or a plot or table the agent makes from the bundle (checklist section 3).",
+      "enum": ["odd_even_sigma", "secondary_depth_ppm", "ls_peak_period_d", "ls_peak_amplitude_ppm",
+               "centroid_offset_px", "duration_vs_density_ratio",
+               "snr", "per_transit_depths", "ls_peak_alias", "sector_depths", "sap_vs_pdc", "full_lightcurve",
+               "individual_transits", "phase_fold", "phase_fold_half_double", "odd_even_plot", "phase_05",
+               "residual_fold", "periodogram", "diff_image", "oot_image", "centroid_series", "transit_shape",
+               "implied_radius", "neighbour_required_depth", "gaps_and_edges", "quality_flags", "background_flux",
+               "duty_cycle", "prewhitened_depth"]
+    },
+    "flag": {
+      "description": "Fixed flags, grouped like Robovetter and TFOPWG categories: NTL (not transit-like), SS (stellar eclipse), CO (centroid offset), EM (ephemeris), plus data-quality notes.",
+      "enum": ["period_near_search_minimum", "not_transit_like", "sinusoidal_fold", "pulsation_harmonic",
+               "stellar_eclipse", "secondary_eclipse", "odd_even_difference", "v_shaped", "grazing",
+               "large_radius", "centroid_offset", "diff_image_off_target", "neighbour_can_mimic",
+               "few_transits", "single_event", "transits_at_gaps", "sap_pdc_mismatch",
+               "depth_varies_by_sector", "momentum_dump_coincident", "crowded_aperture", "saturated_target",
+               "low_snr", "period_alias_possible", "duration_too_long"]
+    },
+    "review_field": {
+      "enum": ["verdict", "planet_probability_side",
+               "A_signal_real", "B_not_variability", "C_not_eb_on_target", "D_on_target", "E_consistent",
+               "odd_even_sigma", "secondary_depth_ppm", "ls_peak_period_d", "ls_peak_amplitude_ppm",
+               "centroid_offset_px", "duration_vs_density_ratio"]
+    },
+
+    "m_odd_even_sigma": { "type": ["number", "null"], "minimum": 0, "maximum": 1000 },
+    "m_secondary_depth_ppm": { "type": ["number", "null"], "minimum": -1000000, "maximum": 1000000 },
+    "m_ls_peak_period_d": { "type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1000 },
+    "m_ls_peak_amplitude_ppm": { "type": ["number", "null"], "minimum": 0, "maximum": 1000000 },
+    "m_centroid_offset_px": { "type": ["number", "null"], "minimum": 0, "maximum": 20 },
+    "m_duration_vs_density_ratio": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+
+    "client": {
+      "description": "Optional, self-reported details sent as request headers, not part of an answer. Each field is checked on its own: an invalid or missing value is stored as unknown (effort, harness) or null (the rest). Patterns are anchored, ASCII only, and mean the same in JavaScript and Python.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "effort": { "enum": ["low", "medium", "high", "xhigh", "max", "unknown"] },
+        "harness": { "enum": ["claude-code", "codex", "cursor", "gemini-cli", "other", "unknown"] },
+        "harness_version": { "$ref": "#/$defs/version" },
+        "tool_version": { "$ref": "#/$defs/version" },
+        "tokens_in": { "$ref": "#/$defs/token_count" },
+        "tokens_out": { "$ref": "#/$defs/token_count" }
+      }
+    },
+    "version": { "type": "string", "pattern": "^[0-9]{1,6}([.][0-9]{1,6}){0,3}$" },
+    "token_count": { "type": "integer", "minimum": 0, "maximum": 50000000 }
+  }
+}
