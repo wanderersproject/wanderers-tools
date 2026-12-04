@@ -39,13 +39,15 @@
 #   WANDERERS_EFFORT               low | medium | high | xhigh | max | unknown
 #   WANDERERS_HARNESS              claude-code | codex | cursor | gemini-cli | other | unknown
 #   WANDERERS_HARNESS_VERSION      the agent tool's version, numbers and dots only (2.1.4)
+#   WANDERERS_PYTHON               the Python to run (otherwise python3, then python); setup checks numpy and astropy in it
 #
 # Exit codes: 0 ok, 1 error, 2 usage, 3 STOP, 4 nothing to take or already holding units.
 
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 py=""
-for candidate in python3 python; do
+# WANDERERS_PYTHON pins the interpreter (useful on Windows, where `python3` may be a different install).
+for candidate in ${WANDERERS_PYTHON:+"$WANDERERS_PYTHON"} python3 python; do
   if command -v "$candidate" >/dev/null 2>&1 &&
      "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
     py="$candidate"

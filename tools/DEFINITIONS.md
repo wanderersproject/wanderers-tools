@@ -13,9 +13,18 @@ you: it means "I could not measure this".
 ## Data used
 
 `lightcurve.csv`, rows with `quality == 0` and finite `time` and `flux` only, each `segment`
-divided by its median flux. The ephemeris is `candidate.json`: period `P` (`period_days`, null for a
-single dip), reference epoch `T0` (`epoch_btjd`) and duration `D` (`duration_hours`). Transit `n` is
-centred at `T0 + n·P`; `n = 0` is even.
+divided by its median flux.
+- **No other detrending.** The local baseline around each transit does that job.
+- **The ephemeris is the top level of `candidate.json`:** period `P` (`period_days`, null for a single
+  dip), reference epoch `T0` (`epoch_btjd`) and duration `D` (`duration_hours`). These are the values
+  after any refit (`ephemeris.refit_status`). Use them, not the catalogue values, and not
+  `measured.duration_hours`.
+- Transit `n` is centred at `T0 + n·P`, and `n = 0` is even.
+
+**Errors are white-noise errors:** the point-to-point scatter in each window, combined by inverse
+variance. They are *not* scaled for correlated noise. The bundle's own `light_curve_checks` are
+scaled, so its `odd_even` significance can be several times smaller than the desk's
+`odd_even_sigma` on the same data. When the two differ, give the desk's kind.
 
 Box depth, as used below: for each transit, the mean flux in a window around its centre is
 subtracted from the mean flux of a local baseline on both sides; the per-transit depths are
@@ -44,8 +53,17 @@ The value counts, not the uncertainty you give: a large uncertainty does not wid
 | `centroid_offset_px` | Distance in pixels from the target position to the weighted centroid of the difference image (pixels with signal-to-noise above 2, positive only), averaged over the images in `pixels.json` | 0.5 px, or 50% |
 | `duration_vs_density_ratio` | Measured T14 divided by `13 h · (P / 365.25 d)^(1/3) · (ρ★/ρ☉)^(−1/3)`, with `ρ★/ρ☉ = mass_msun / radius_rsun³` from `star.json`. About 1 for a central transit on a circular orbit; well above 1 is too long for the star | 35%, or 0.2 |
 
-`ls_peak_period_d` and `ls_peak_amplitude_ppm` are checked only when the project computed them
-when it made the unit. Otherwise they are recorded as unverified.
+Details that decide close cases:
+- **`duration_h` and `duration_vs_density_ratio`** use the desk's own best box width. It tries widths
+  from 0.4 to 2 times `D`, in steps of 0.05 `D`, and keeps the one with the highest box
+  signal-to-noise. Its baseline runs from `0.75·max(width, D)` to that plus `2·D`. A trapezoid T14
+  you fit yourself is usually close; the bundle's `measured.duration_hours` may not be.
+- **`centroid_offset_px`** is null when no difference-image pixel passes signal-to-noise 2 in any
+  image, which is common for bright or saturated stars. Give null then. An image with no passing
+  pixel is left out of the average.
+- **`ls_peak_period_d` and `ls_peak_amplitude_ppm`** are checked only when the project computed its own
+  value when it made the unit. Today it doesn't, so they are recorded unverified. Give them if you
+  measured them, and null otherwise.
 
 ## Rules the check enforces besides the schema
 

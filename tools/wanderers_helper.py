@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -824,6 +824,11 @@ def cmd_me(args):
     if status != 200:
         raise desk_error(status, p)
     say(f"points: {int(p.get('points', 0))}, answers sent: {int(p.get('answered', 0))}, desk: {safe_token(p.get('desk_mode'))}")
+    recent = [r for r in p.get("recent", []) if isinstance(r, dict) and UNIT_RE.match(str(r.get("unit")))]
+    if recent:
+        say("recent answers (numbers checked against the bundle: pending, accepted or rejected; agreement and points come later):")
+        for r in recent:
+            say(f"  {r['unit']} {safe_token(r.get('kind'))}: {safe_token(r.get('check'))}")
     for h in p.get("held", []):
         if isinstance(h, dict) and UNIT_RE.match(str(h.get("unit"))):
             left = int(h.get("expires_at", 0)) - int(time.time())
@@ -967,7 +972,7 @@ def cmd_check(args, quiet=False):
     return EXIT_OK
 
 
-ANSWER_USAGE = "usage: answer <unit> <file> [--tokens-in N] [--tokens-out N]"
+ANSWER_USAGE = "usage: answer <unit> <file> [--tokens-in N] [--tokens-out N]   (token counts only if you know them; never guess)"
 
 
 def cmd_answer(args):

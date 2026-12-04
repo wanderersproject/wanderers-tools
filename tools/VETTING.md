@@ -102,7 +102,8 @@ instrumental or noise false alarms. Decide which, using only the bundle.
     - `delta_tmag` (positive is fainter than the target), `dist_px` and `aperture_share`;
     - `required_eclipse_depth`: the fractional eclipse that star would need to produce the measured
       depth. Above 1.0 it can't be the source. Above about 0.5 it would need a nearly total, V-shaped
-      eclipse.
+      eclipse. It can be **null**, when the star's brightness or light share is unknown. Treat null
+      as "can't be ruled out", and skip it when you take a minimum.
 
     Only catalogued stars are listed. Companions closer than about 1 arcsecond are not.
   - One TESS pixel is about 21 arcseconds.
@@ -153,6 +154,19 @@ instrumental or noise false alarms. Decide which, using only the bundle.
   above 1).
 - **No source fit:** say nothing about which star from the pixels.
 
+The fields behind these cases:
+- `target_excluded_in_all_fitted_images`: at least two images had a source fit, and every one put the
+  source away from the target.
+- `target_excluded_in_only_fitted_image`: only one image had a fit, and it put the source away from
+  the target.
+- `neighbours_consistent_in_all_fitted_images`: the catalogued stars that could be the source in every
+  fitted image.
+
+**Remember what the pixels can't see:** companions closer than about 1 arcsecond. If `gaia.json` has
+`ruwe` above about 1.4, or a high `ipd_frac_multi_peak`, a close companion is possible even when every
+listed neighbour is ruled out. Leave test D null, or pass it with that caveat in your probability, and
+consider `needs_followup` with `high_resolution_imaging`.
+
 ## What to check
 
 1. **Clean and normalise** each segment. Detrend gently while masking the transits.
@@ -165,6 +179,8 @@ instrumental or noise false alarms. Decide which, using only the bundle.
      near 2,000 K, and a few hundred ppm only for the very hottest (above about 2,500 K).
    - Before calling a secondary stellar, estimate the planet's thermal depth: (primary depth) ×
      B(T_day) / B(T_star) at about 800 nm, with T_day about 1.1 × the equilibrium temperature.
+   - The equilibrium temperature is T_eq ≈ T_star × sqrt(R_star / 2a), with a from Kepler's third law:
+     a [AU] ≈ (M_star [M☉] × (P [days] / 365.25)²)^(1/3), and 1 AU ≈ 215 R☉.
    - Up to about 1.5 times that estimate is consistent with a planet. Well above it points to a
      binary.
 5. **Shape and duration.** Is the dip V-shaped or flat-bottomed? Does the duration fit the star's
@@ -214,9 +230,35 @@ values are in `tools/schema/answer.schema.json`, and the measurement definitions
   - `E_consistent`: consistent across transits and sectors (steps 2 and 8).
 
   "Pass" means the planet hypothesis survives that test. A pass or fail needs at least one evidence
-  name. Gaia names include `gaia_spectroscopic_orbit`, `gaia_rv_variability`,
-  `gaia_non_single_star`, `gaia_ruwe` and `gaia_image_shape`, plus `which_star`,
-  `ephemeris_refit` and `stellar_parameters`.
+  name.
+
+  **When the signal is on a neighbour:** fail D and leave C null. Test C asks about an eclipsing
+  binary *on the target*, which no longer applies.
+
+  **Blend or eclipsing binary?** If the source is off the target, the verdict is
+  `blend_nearby_star`, even when the eclipse itself looks stellar (a secondary, V shape).
+  `eclipsing_binary` is for an eclipse on the target.
+
+  **A Jupiter-sized candidate with nothing against it** is `planet_candidate`, with an honest
+  probability. Use `needs_followup` with `radial_velocities` only when something specific makes a
+  low-mass star a real possibility, such as a radius near the stellar boundary, a V shape, or a weak
+  Gaia hint.
+- **Evidence names** each say what you looked at:
+  - a measurement name (one of the six), which must then be a number;
+  - a plot or table you made from the bundle:
+    - `full_lightcurve`, `phase_fold`, `phase_fold_half_double` (folded at P/2 and 2P);
+    - `individual_transits`, `odd_even_plot`, `phase_05` (the fold around phase 0.5);
+    - `residual_fold`, `periodogram`, `per_transit_depths`, `sector_depths`;
+    - `sap_vs_pdc`, `centroid_series`, `diff_image`, `oot_image`;
+  - a bundle field or derived check:
+    - `snr`, `transit_shape`, `implied_radius`, `neighbour_required_depth`;
+    - `gaps_and_edges`, `quality_flags`, `background_flux`, `duty_cycle`;
+    - `prewhitened_depth`, `ls_peak_alias`;
+    - `which_star`, `ephemeris_refit`, `stellar_parameters`;
+    - the Gaia names: `gaia_ruwe`, `gaia_image_shape`, `gaia_non_single_star`, `gaia_rv_variability`
+      and `gaia_spectroscopic_orbit`.
+
+  The exact list is `$defs.evidence` in the schema.
 - **`measurements`:** the six numbers in `tools/DEFINITIONS.md`, or `null` for any you didn't
   measure. The desk recomputes each one from the same bundle, and an answer whose numbers don't
   hold up doesn't count. Never guess a number.
