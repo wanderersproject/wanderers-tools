@@ -25,7 +25,7 @@ import sys
 
 import numpy as np
 
-MEASURE_VERSION = "1"
+MEASURE_VERSION = "2"
 
 
 def js_round(x):
@@ -180,6 +180,7 @@ def trapezoid_t14(lc, t0, period, dur):
 
 CENTROID_R = 3
 CENTROID_PEAK_SNR = 4
+CENTROID_MAX_ERR = 0.2
 
 
 def _num(v):
@@ -216,7 +217,7 @@ def centroid_offset(pixels):
                         err = ev
                 if err is not None and v / err < 2:
                     continue
-                passing.append((x, y, v, v / err if err is not None else v))
+                passing.append((x, y, v, v / err if err is not None else v, err))
         # only pixels within CENTROID_R of the strongest one count (stray edge noise can't drag the centroid)
         peak = None
         for p in passing:
@@ -227,13 +228,21 @@ def centroid_offset(pixels):
             continue
         sw = sx = sy = 0.0
         npix = 0
-        for x, y, v, _snr in passing:
+        used = []
+        for x, y, v, _snr, err in passing:
             if math.hypot(x - peak[0], y - peak[1]) > CENTROID_R:
                 continue
             sw += v
             sx += v * x
             sy += v * y
             npix += 1
+            used.append((x, y, err))
+        # the centroid's own first-order error; an image uncertain by more than CENTROID_MAX_ERR px is left out
+        if isinstance(e, list) and e and sw > 0:
+            cx, cy = sx / sw, sy / sw
+            q = sum(err * err * ((x - cx) ** 2 + (y - cy) ** 2) for x, y, err in used if err is not None)
+            if math.sqrt(q) / sw > CENTROID_MAX_ERR:
+                continue
         if sw > 0 and npix >= 3:
             offsets.append(math.hypot(sx / sw - float(target["x"]), sy / sw - float(target["y"])))
     if not offsets:
