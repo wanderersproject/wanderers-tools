@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -690,12 +690,12 @@ def template(kind, task):
         return {"quantity": task.get("quantity"), "value": "NUMBER", "uncertainty": "NUMBER"}
     if kind == "vet":
         verdicts = "|".join(s["verdict"]["enum"])
-        tests = {t: {"result": "CHOOSE: pass|fail|null", "evidence": []}
+        tests = {t: {"result": "CHOOSE: pass or fail, or the JSON value null (no quotes)", "evidence": []}
                  for t in s["vet"]["properties"]["tests"]["required"]}
         followups = "|".join(str(x) for x in s["followup"]["enum"] if x is not None)
         return {"verdict": f"CHOOSE: {verdicts}", "planet_probability": "NUMBER 0..1",
                 "followup": f"null, or CHOOSE (needs_followup only): {followups}", "tests": tests,
-                "measurements": {m: "NUMBER or null" for m in measurement_names()}, "flags": []}
+                "measurements": {m: "NUMBER, or the JSON value null (no quotes)" for m in measurement_names()}, "flags": []}
     if kind == "review":
         return {"verdicts": [{"field": f["field"], "choice": "CHOOSE: a|b|none", "evidence": [], "measurements": {}}
                              for f in task.get("fields", [])]}
