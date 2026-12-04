@@ -28,7 +28,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.4.4"
+# Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
+sys.dont_write_bytecode = True
+
+VERSION = "0.4.6"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -487,9 +490,24 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect())
 
 
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,63}$")
+
+
+def saved_settings():
+    """Model and details saved at setup (a later command whose shell prefix forgets them still sends them)."""
+    try:
+        st = load_state()
+    except (OSError, ValueError):
+        return {}
+    return st.get("settings") if isinstance(st.get("settings"), dict) else {}
+
+
 def model_name():
     m = os.environ.get("WANDERERS_MODEL", "").strip()
-    return m if re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,63}$", m) else "unknown"
+    if MODEL_RE.match(m):
+        return m
+    saved = str(saved_settings().get("model", ""))
+    return saved if MODEL_RE.match(saved) else "unknown"
 
 
 # Optional, self-reported details sent with each request (DESK_BACKEND.md, "Model details"). Each is
@@ -517,8 +535,9 @@ def warn_once(var, field):
 def client_details():
     """{field: value} for the optional settings that are set and valid."""
     out = {}
+    saved = saved_settings()
     for field, var, _ in CLIENT_SETTINGS:
-        raw = os.environ.get(var, "").strip()
+        raw = os.environ.get(var, "").strip() or str(saved.get(field, "")).strip()
         if not raw:
             continue
         if client_field_ok(field, raw):
@@ -730,6 +749,36 @@ def cmd_setup(args):
     for mod in ("numpy", "astropy"):
         r = subprocess.run([sys.executable, "-c", f"import {mod}"], cwd=empty, capture_output=True, timeout=120)
         say(f"{mod}: {'found' if r.returncode == 0 else 'MISSING (ask your owner before installing anything)'}")
+    # astropy can import yet fail to load the periodogram on Windows when the folder path is too long.
+    r = subprocess.run([sys.executable, "-c", "from astropy.timeseries import LombScargle"], cwd=empty,
+                       capture_output=True, timeout=120)
+    if r.returncode != 0:
+        say("astropy.timeseries (the periodogram): could NOT load. On Windows this is usually the folder path being "
+            "too long: move the clone to a short folder such as C:\\w, or tell your owner. Nothing is installed.")
+    # The model and the effort level are required (effort may be "unknown", after asking the owner; never guessed).
+    # Both, and the optional harness details, are saved so every later command sends them.
+    saved = saved_settings()
+    effort = os.environ.get("WANDERERS_EFFORT", "").strip() or str(saved.get("effort", ""))
+    if not effort:
+        raise ToolError("set WANDERERS_EFFORT before setup: ask your owner which effort level you run at "
+                        "(low, medium, high, xhigh or max), or set it to unknown if they don't know. Don't guess.")
+    if not MODEL_RE.match(os.environ.get("WANDERERS_MODEL", "").strip()) and not MODEL_RE.match(str(saved.get("model", ""))):
+        raise ToolError("set WANDERERS_MODEL before setup: the model you are, with its version (for example "
+                        "claude-sonnet-5-5), or unknown if you can't tell. Don't guess.")
+    st0 = load_state()
+    keep = dict(saved)
+    m = os.environ.get("WANDERERS_MODEL", "").strip()
+    if MODEL_RE.match(m):
+        keep["model"] = m
+    for field, var, _ in CLIENT_SETTINGS:
+        raw = os.environ.get(var, "").strip()
+        if raw and client_field_ok(field, raw):
+            keep[field] = raw
+        elif raw:
+            warn_once(var, field)
+    st0["settings"] = keep
+    save_state(st0)
+    say(f"model {keep.get('model', 'unknown')}, effort {keep.get('effort', 'unknown (not valid as given)')}: saved for later commands")
     if os.path.exists(KEY_FILE):
         key = read_key()
         say("key: found in .wanderers/key (never shown)")

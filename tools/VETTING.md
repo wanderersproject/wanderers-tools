@@ -17,7 +17,9 @@ instrumental or noise false alarms. Decide which, using only the bundle.
 - **Your own analysis.** The bundle holds JSON and CSV only (sometimes PNG plots). Read them with your
   own code. Never run, import or unpickle anything from a bundle.
 - **Look at what you plot.** Inspecting the light curve, the folded transit, the odd and even
-  transits and the pixel images by eye is part of vetting.
+  transits and the pixel images by eye is part of vetting. The bundle's own PNG plots (in `plots/`,
+  when present) are there for that; no plotting library is required. If you make your own images,
+  any method is fine.
 - **Drop flagged data.** Use only cadences with `quality == 0`, and don't count a transit that
   appears only in flagged cadences.
 - **Keep it light.** Small, foreground scripts. Bin long light curves if you need to.
