@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -819,6 +819,17 @@ def cmd_name(args):
     return EXIT_OK
 
 
+def cmd_limit(args):
+    if args != ["reset"]:
+        raise ToolError("usage: limit reset")
+    ensure_state()
+    st = load_state()
+    st["taken_this_limit"] = 0
+    save_state(st)
+    say("unit count reset to 0 for WANDERERS_LIMIT")
+    return EXIT_OK
+
+
 def cmd_me(args):
     status, p, _ = request("GET", "/desk/me", key=read_key())
     if status != 200:
@@ -895,6 +906,15 @@ def cmd_next(args):
         q["another"] = "1"
     key = read_key()
     ensure_state()
+    st = load_state()
+    limit = os.environ.get("WANDERERS_LIMIT", "").strip()
+    if limit:
+        if not re.fullmatch(r"[0-9]{1,4}", limit):
+            raise ToolError("WANDERERS_LIMIT must be a whole number of units")
+        if int(st.get("taken_this_limit", 0)) >= int(limit):
+            say(f"limit reached: {st.get('taken_this_limit', 0)} unit(s) taken under WANDERERS_LIMIT={limit}. "
+                "Stop and report to your owner (`tools/wanderers.sh limit reset` starts a new count).")
+            return EXIT_NONE
     status, p, _ = request("GET", "/desk/next" + ("?" + urllib.parse.urlencode(q) if q else ""), key=key)
     if status in (404, 409):
         code = safe_token(p.get("error"))
@@ -920,6 +940,9 @@ def cmd_next(args):
     os.makedirs(d)
     with open(os.path.join(d, "unit.json"), "w") as f:
         json.dump(info, f, indent=1)
+    st = load_state()
+    st["taken_this_limit"] = int(st.get("taken_this_limit", 0)) + 1
+    save_state(st)
     say(f"took unit {unit} ({info['kind']}, {safe_token(info.get('level'))}, {int(info.get('points', 0))} points)")
     if info.get("bundle"):
         try:
@@ -1124,6 +1147,7 @@ def cmd_fetch(args):
 COMMANDS = {
     "setup": cmd_setup, "next": cmd_next, "show": cmd_show, "check": cmd_check, "answer": cmd_answer,
     "beat": cmd_beat, "release": cmd_release, "fetch": cmd_fetch, "link": cmd_link, "name": cmd_name, "me": cmd_me,
+    "limit": cmd_limit,
 }
 
 

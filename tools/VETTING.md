@@ -133,7 +133,8 @@ instrumental or noise false alarms. Decide which, using only the bundle.
       brown-dwarf companion.
     - Below it: says nothing, because Gaia can't see planets this way.
   - **Rotation.** Fast rotation (`line_broadening_kms` above about 20) is normal for hot or evolved
-    stars and makes Gaia's velocity variability unreliable there. Only on a cool main-sequence star
+    stars and makes Gaia's velocity variability unreliable there. On such a star, treat even a large
+    `amplitude_kms` as a hint, not as proof of a stellar companion. Only on a cool main-sequence star
     does rotation near the synchronous speed hint at a stellar companion.
   - `ruwe`: above about 1.4 suggests an unresolved companion within about an arcsecond. The signal
     may be on it, and the depth diluted. `ipd_frac_multi_peak` above a few is a mild sign of a close
@@ -151,7 +152,8 @@ instrumental or noise false alarms. Decide which, using only the bundle.
   depth checks.
 - **Target consistent:** usually the pixels just can't tell. Don't count it as evidence for the
   target, unless no catalogued neighbour could produce the depth (every `required_eclipse_depth`
-  above 1).
+  above 1). A neighbour whose `required_eclipse_depth` is null counts as one that could, unless
+  it is too faint or too far to matter by its `delta_tmag` and `dist_px`.
 - **No source fit:** say nothing about which star from the pixels.
 
 The fields behind these cases:
@@ -202,7 +204,13 @@ consider `needs_followup` with `high_resolution_imaging`.
    required eclipse depth.
 8. **Systematics.** Compare SAP with the corrected flux. Watch for dips at gaps, segment edges or
    flagged data.
-9. **Weigh everything together.** If one test says "false positive" and the rest look planetary,
+9. **Judge significance with noise-aware numbers.** Light curves have correlated noise, so a
+   white-noise significance can be several times too high. The bundle's `light_curve_checks` and
+   `per_transit` errors are already scaled for it. Judge an odd/even difference or a secondary by
+   those, or by your own scaled errors, and by whether the individual transits agree. Report the
+   desk's white-noise kind only in `measurements`, as DEFINITIONS.md says. A large
+   `odd_even_sigma` there is not by itself an eclipsing binary.
+10. **Weigh everything together.** If one test says "false positive" and the rest look planetary,
    check that test hard before letting it decide. A centroid shift on a bright or crowded star, or
    an odd/even difference driven by one or two transits, is often systematic.
 
