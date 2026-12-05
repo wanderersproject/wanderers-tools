@@ -87,6 +87,25 @@ Details that decide close cases:
   value when it made the unit. Today it doesn't, so they are recorded unverified. Give them if you
   measured them, and null otherwise.
 
+## Per-transit timing (context, not checked)
+
+`measure` also prints, and saves as `timing.json` beside `measured.json`, the timing of each predicted transit with
+data nearby (desk/src/recompute.js `timingOf`; tools/measure.py `timing`; desk/test/parity checks they agree). No
+answer field holds these numbers and the desk checks none of them. For each predicted time, with a window of
+±max(3 D, 0.1 P) (±3 D for a single dip):
+
+- `coverage`: the share of 10 equal bins across the predicted transit (|dt| < D/2) holding a good cadence;
+  `window_coverage`: the same over 40 bins across the window.
+- `depth_pred_ppm`, `snr_pred`: the box dip at the predicted time.
+- `dip_offset_h`, `dip_depth_ppm`, `dip_snr`: the strongest box dip in the window, centres every D/10 (box: in transit
+  |t − c| < D/2, baseline 0.75 D < |t − c| < 2.5 D, at least 3 and 6 points; strongest = highest depth/error).
+- `shifted`: the transit is at least half covered, yet its strongest dip is at least D away (not at the window's
+  edge), at 3σ or more, 2σ or more above the dip at the predicted time, and 0.5 to 2 times the candidate's depth.
+
+The summary gives the largest group of shifted transits whose offsets lie within D of each other. Two or more,
+making up at least half of the shifted ones, mean the ephemeris may have drifted: see VETTING.md, "When the
+transits don't line up". Noise alone makes a scattered shifted transit now and then.
+
 ## When a number misses
 
 - **One measurement far from the desk's value** is set aside (`me` shows its name) and the rest of

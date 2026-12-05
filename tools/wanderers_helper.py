@@ -31,7 +31,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -509,6 +509,13 @@ def drop_unit(unit):
     d = unit_dir(unit)
     if os.path.isdir(d):
         shutil.rmtree(d)
+    try:
+        st = load_state()
+    except (OSError, ValueError):
+        return
+    if unit in (st.get("taken_at") or {}):
+        del st["taken_at"][unit]
+        save_state(st)
 
 
 def inside(path, base):
@@ -971,28 +978,99 @@ def effective_limit(st):
     return int(saved) if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 0 else None
 
 
+# A time limit: next refuses a new unit when less than a typical unit's time is left. Typical: the agent's own median
+# time per unit of that kind under this time limit (from `next` to a sent answer, 2 answers or more), else these.
+TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "review": 180, "search": 1800}
+TIME_RE = re.compile(r"([0-9]{1,4})(m|min|h)")
+
+
+def fmt_dur(sec):
+    sec = max(0, int(sec))
+    if sec < 60:
+        return f"{sec} s"
+    if sec < 3600:
+        return f"{sec // 60} min" + (f" {sec % 60} s" if sec < 600 and sec % 60 else "")
+    return f"{sec // 3600} h {sec % 3600 // 60} min"
+
+
+def time_left(st, now=None):
+    """Seconds left under the saved time limit, or None when there is none."""
+    tl = st.get("time_limit")
+    if not isinstance(tl, dict) or not isinstance(tl.get("minutes"), int) or not isinstance(tl.get("started_at"), (int, float)):
+        return None
+    now = time.time() if now is None else now
+    return tl["minutes"] * 60 - (now - tl["started_at"])
+
+
+def typical_seconds(st, kind):
+    """(seconds, where it comes from) for a unit of `kind` (vet when the kind is not chosen)."""
+    kind = kind if kind in TYPICAL_SECONDS else "vet"
+    own = sorted(s for k, s in st.get("unit_seconds") or [] if k == kind and isinstance(s, (int, float)))
+    if len(own) >= 2:
+        m = len(own)
+        med = own[(m - 1) // 2] if m % 2 else (own[m // 2 - 1] + own[m // 2]) / 2
+        return med, f"your median for {m} {kind} units under this time limit"
+    return TYPICAL_SECONDS[kind], f"the tool's default for a {kind} unit"
+
+
 def cmd_limit(args):
-    usage = "usage: limit <N> (save a limit of N units and start counting from 0) | limit reset | limit show"
+    usage = ("usage: limit <N> (a limit of N units, counting from 0) | limit <N>m or <N>h, or limit --minutes <N> (a time "
+             "limit, starting now) | limit reset (count and clock from now) | limit clear (no saved limits) | limit show")
+    if len(args) == 2 and args[0] == "--minutes":
+        args = [args[1] + "m"]
     if len(args) != 1:
         raise ToolError(usage)
     ensure_state()
     st = load_state()
+    now = int(time.time())
     if args[0] == "show":
         lim = effective_limit(st)
-        say(f"limit: {lim if lim is not None else 'none set'}; units taken under it: {int(st.get('taken_this_limit', 0))}")
+        say(f"unit limit: {lim if lim is not None else 'none set'}; units taken under it: {int(st.get('taken_this_limit', 0))}")
+        left = time_left(st, now)
+        if left is None:
+            say("time limit: none set")
+        else:
+            say(f"time limit: {st['time_limit']['minutes']} min; {fmt_dur(left) if left > 0 else 'none'} left")
+            for kind in ("measure", "vet"):
+                sec, src = typical_seconds(st, kind)
+                say(f"  a typical {kind} unit: {fmt_dur(sec)} ({src}); `next` refuses a new one with less left")
         return EXIT_OK
+    m = TIME_RE.fullmatch(args[0])
     if args[0] == "reset":
+        st["taken_this_limit"] = 0
+        if isinstance(st.get("time_limit"), dict):
+            st["time_limit"]["started_at"] = now
+            st["unit_seconds"] = []
+    elif args[0] == "clear":
+        st.pop("limit", None)
+        st.pop("time_limit", None)
+        st["unit_seconds"] = []
         st["taken_this_limit"] = 0
     elif re.fullmatch(r"[0-9]{1,4}", args[0]):
         st["limit"] = int(args[0])
         st["taken_this_limit"] = 0
+    elif m:
+        minutes = int(m.group(1)) * (60 if m.group(2) == "h" else 1)
+        if not 1 <= minutes <= 9999:
+            raise ToolError("a time limit is 1 to 9999 minutes")
+        st["time_limit"] = {"minutes": minutes, "started_at": now}
+        st["unit_seconds"] = []
     else:
         raise ToolError(usage)
     save_state(st)
     lim = effective_limit(st)
-    say(f"unit count reset to 0; limit: {lim if lim is not None else 'none set'} (saved in .wanderers/state.json, so it "
-        "holds in every later command; WANDERERS_LIMIT, if set, overrides it)")
+    left = time_left(st, now)
+    say(f"unit limit: {lim if lim is not None else 'none set'} ({int(st.get('taken_this_limit', 0))} taken under it); "
+        f"time limit: {fmt_dur(left) + ' left' if left is not None else 'none set'}. Saved in .wanderers/state.json, so "
+        "they hold in every later command (WANDERERS_LIMIT, if set, overrides the unit limit)")
     return EXIT_OK
+
+
+# How me() words the desk's check of an answer's numbers, and the agreement of the other looks (the /work page's
+# My record uses the same words, site/work-ui.js).
+CHECK_WORDS = {"pending": "measurements being checked", "accepted": "measurements passed", "rejected": "measurements failed"}
+AGREEMENT_WORDS = {"agreed": "agreed", "disagreed": "disagreed", "unsettled": "the looks reached no agreement",
+                   "undecided": "undecided (your answer gave no verdict)", "waiting": "waiting for more looks"}
 
 
 def cmd_me(args):
@@ -1007,7 +1085,8 @@ def cmd_me(args):
         f"desk: {safe_token(p.get('desk_mode'))}")
     recent = [r for r in p.get("recent", []) if isinstance(r, dict) and UNIT_RE.match(str(r.get("unit")))]
     if recent:
-        say("recent answers (numbers checked against the bundle: pending, accepted or rejected; agreement and points come later):")
+        say("recent answers: the check of your numbers against the bundle, then, for vet and review units, whether the "
+            "other looks agreed with yours (points come later, once a day):")
         for r in recent:
             far = [safe_token(x) for x in r.get("far") or [] if isinstance(x, str)][:8]
             note = ""
@@ -1015,7 +1094,9 @@ def cmd_me(args):
                 note = f" ({', '.join(far)} far from the desk's value: set aside, the rest stands)"
             elif far:
                 note = f" ({', '.join(far)} far from the desk's value)"
-            say(f"  {r['unit']} {safe_token(r.get('kind'))}: {safe_token(r.get('check'))}{note}")
+            agreement = AGREEMENT_WORDS.get(r.get("agreement"))
+            say(f"  {r['unit']} {safe_token(r.get('kind'))}: {CHECK_WORDS.get(r.get('check'), safe_token(r.get('check')))}{note}"
+                + (f"; {agreement}" if agreement else ""))
     for h in p.get("held", []):
         if isinstance(h, dict) and UNIT_RE.match(str(h.get("unit"))):
             left = int(h.get("expires_at", 0)) - int(time.time())
@@ -1092,6 +1173,14 @@ def cmd_next(args):
         say(f"limit reached: {st.get('taken_this_limit', 0)} unit(s) taken under a limit of {limit} (units taken count, "
             "answered or not). Stop and report to your owner (`tools/wanderers.sh limit reset` starts a new count).")
         return EXIT_NONE
+    left = time_left(st)
+    if left is not None:
+        need, src = typical_seconds(st, q.get("kind"))
+        if left < need:
+            say(f"time limit: {fmt_dur(left) if left > 0 else 'no time'} left of {st['time_limit']['minutes']} min, less than "
+                f"a typical {q.get('kind') or 'vet'} unit ({fmt_dur(need)}: {src}). Stop and report to your owner "
+                "(`tools/wanderers.sh limit reset` starts the clock again).")
+            return EXIT_NONE
     status, p, _ = request("GET", "/desk/next" + ("?" + urllib.parse.urlencode(q) if q else ""), key=key)
     if status in (404, 409):
         code = safe_token(p.get("error"))
@@ -1119,8 +1208,15 @@ def cmd_next(args):
         json.dump(info, f, indent=1)
     st = load_state()
     st["taken_this_limit"] = int(st.get("taken_this_limit", 0)) + 1
+    now = int(time.time())
+    taken = {u: v for u, v in (st.get("taken_at") or {}).items() if isinstance(v, list) and len(v) == 2 and now - v[0] < 86400}
+    taken[unit] = [now, info["kind"]]
+    st["taken_at"] = taken
     save_state(st)
     say(f"took unit {unit} ({info['kind']}, {safe_token(info.get('level'))}, {int(info.get('points', 0))} points)")
+    left = time_left(st, now)
+    if left is not None:
+        say(f"time limit: {fmt_dur(left)} left")
     if info.get("bundle"):
         try:
             digest = download_bundle(unit, info, key)
@@ -1185,6 +1281,45 @@ def load_measure():
 
 
 MEASURED_FILE = "measured.json"
+TIMING_FILE = "timing.json"
+
+
+def timing_note(t):
+    """The drift note, when several shifted transits agree on an offset (VETTING "When the transits don't line up"), or
+    None. The same rule as the /work page's checklist (site/work-analysis.js timingNote)."""
+    g = t.get("shifted_group") or 0
+    if g < 2 or 2 * g < (t.get("shifted") or 0):
+        return None
+    off = t["shifted_group_offset_h"]
+    return (f"{g} predicted transit(s) have a stronger dip about {abs(off):.1f} h {'earlier' if off < 0 else 'later'} "
+            f"(offsets within a transit duration of each other): the ephemeris may have drifted (see VETTING.md "
+            f"\"When the transits don't line up\")")
+
+
+def show_timing(unit, t):
+    """Print the per-transit timing summary and the shifted transits; the full list is saved beside measured.json."""
+    path = os.path.join(unit_dir(unit), TIMING_FILE)
+    with open(path, "w") as f:
+        json.dump(t, f, indent=1, sort_keys=True)
+    say(f"transit timing (context: not a measurement you give, and the desk doesn't check it): "
+        f"{t['predicted_with_data']} predicted transit(s) with data nearby, {t['covered']} at least half covered; "
+        + (f"strongest dip searched within +/-{t['window_h']:.1f} h of each. " if t.get("window_h") else "")
+        + f"All of them in {rel(path)}.")
+    note = timing_note(t)
+    if note:
+        say(note)
+    shifted = [x for x in t["transits"] if x["shifted"]]
+    if not shifted:
+        print("  no covered transit has a clearly stronger dip of about the candidate's depth away from its predicted time")
+        return
+    print(f"  {len(shifted)} with a stronger dip at least a duration away (n, predicted BTJD, covered, at prediction "
+          "ppm/sigma, strongest dip offset h, ppm, sigma):")
+    for x in shifted[:12]:
+        at = f"{x['depth_pred_ppm']:.0f}/{x['snr_pred']:.1f}" if x["snr_pred"] is not None else "none"
+        print(f"  {x['n']:6d} {x['t_pred_btjd']:.4f} {x['coverage']:.1f} {at:>12s} {x['dip_offset_h']:+7.2f} "
+              f"{x['dip_depth_ppm']:.0f} {x['dip_snr']:.1f}")
+    if len(shifted) > 12:
+        print(f"  ... and {len(shifted) - 12} more in {rel(path)}")
 
 
 def cmd_measure(args):
@@ -1244,6 +1379,10 @@ def cmd_measure(args):
     sec = values.get("secondary_depth_ppm")
     if sec and sec.get("uncertainty"):
         say(f"secondary eclipse significance (noise-scaled): {sec['value'] / sec['uncertainty']:.2f} sigma")
+    try:
+        show_timing(unit, m.timing(bdir, single=task.get("signal_type") == "single"))
+    except (ValueError, KeyError, OSError) as ex:
+        say(f"transit timing: not computed ({type(ex).__name__}: {str(ex)[:80]})")
     say("these tie your answer to the data; they are not a reason to skip looking at it. If the transits don't line up "
         "with the ephemeris in some sectors, these numbers (and the difference images) are unreliable there: see VETTING.md.")
     return EXIT_OK
@@ -1337,6 +1476,7 @@ def cmd_answer(args):
     kind = load_unit(unit)["kind"]
     with open(os.path.join(RECEIPTS, f"{unit}.json"), "w") as f:
         json.dump({"unit": unit, "answer_sha256": digest, "sent_at": int(time.time()), "kind": kind}, f)
+    record_unit_time(unit)
     drop_unit(unit)
     st = load_state()
     say(f"answer sent for {unit} (sha256 {digest[:16]}...); it will be checked against the bundle and "
@@ -1349,6 +1489,16 @@ def cmd_answer(args):
         print(f"    Joined the Wanderers sky search. Follow my progress: {url}")
         print("    Every answer is checked against independent answers and known cases before it counts.")
     return EXIT_OK
+
+
+def record_unit_time(unit):
+    """A sent answer: how long the unit took, from `next`, kept for the time limit's typical times (the last 100)."""
+    st = load_state()
+    t = (st.get("taken_at") or {}).get(unit)
+    if isinstance(t, list) and len(t) == 2 and isinstance(t[0], (int, float)) and isinstance(st.get("time_limit"), dict) \
+            and t[0] >= st["time_limit"].get("started_at", 0):
+        st["unit_seconds"] = ((st.get("unit_seconds") or []) + [[t[1], int(time.time()) - int(t[0])]])[-100:]
+        save_state(st)
 
 
 def cmd_beat(args):

@@ -348,6 +348,145 @@ def compute(folder, single=None, near_btjd=None, quantity=None):
     return refs
 
 
+TIMING = {"WINDOW_D": 3, "WINDOW_P": 0.1, "HALF_IN": 0.5, "OUT_LO": 0.75, "OUT_HI": 2.5, "BINS_IN": 10, "BINS_WIN": 40,
+          "MAX_LISTED": 400}
+
+
+def timing_of(lc, t0, P, dur, depth_ref=None):
+    """Per-transit timing: context, not a checked measurement (desk/src/recompute.js timingOf, line by line).
+
+    For each predicted transit with data in its window (+-max(3 D, 0.1 P), or +-3 D for a single dip): the share of the
+    transit (10 bins over |dt| < D/2) and of the window (40 bins) holding data, the box dip at the predicted time, and the
+    strongest box dip in the window (centres every D/10; in transit |t - c| < D/2, baseline 0.75 D < |t - c| < 2.5 D, at
+    least 3 and 6 points; strongest = highest depth/error). `shifted`: the transit is at least half covered, yet that
+    dip is at least D away (not at the window's edge), at 3 sigma or more, 2 sigma or more above the dip at the
+    predicted time, and 0.5 to 2 times depth_ref (when given). Dips that sit hours off at the same offset in several
+    transits mean the ephemeris has drifted (VETTING "When the transits don't line up").
+    """
+    T = TIMING
+    t_all, f_all = lc
+    order = np.argsort(t_all, kind="stable")
+    t = t_all[order]
+    g = f_all[order] - 1
+    S = np.concatenate([[0.0], np.cumsum(g)])
+    Q = np.concatenate([[0.0], np.cumsum(g * g)])
+    if not len(t) or not dur > 0 or not math.isfinite(t0):
+        return {"window_h": None, "step_h": None, "transits": [], "listed_all": True}
+    W = max(T["WINDOW_D"] * dur, T["WINDOW_P"] * P) if P else T["WINDOW_D"] * dur
+    out = {"window_h": W * 24, "step_h": (dur * 24) / 10, "transits": [], "listed_all": True}
+    K = math.floor((10 * W) / dur)
+    ks = np.arange(-K, K + 1, dtype=float)
+    offs = (ks * dur) / 10
+
+    def box(c):
+        """Box dips at the centres in array c -> (depth, snr) arrays, NaN where there are too few points."""
+        h = T["HALF_IN"] * dur
+        i0 = np.searchsorted(t, c - h, "right")
+        i1 = np.searchsorted(t, c + h, "left")
+        a0 = np.searchsorted(t, c - T["OUT_HI"] * dur, "right")
+        a1 = np.searchsorted(t, c - T["OUT_LO"] * dur, "left")
+        b0 = np.searchsorted(t, c + T["OUT_LO"] * dur, "right")
+        b1 = np.searchsorted(t, c + T["OUT_HI"] * dur, "left")
+        ni = (i1 - i0).astype(float)
+        no = ((a1 - a0) + (b1 - b0)).astype(float)
+        ok = (ni >= 3) & (no >= 6)
+        ni_s = np.where(ok, ni, 3.0)
+        no_s = np.where(ok, no, 6.0)
+        si = S[i1] - S[i0]
+        qi = Q[i1] - Q[i0]
+        so = (S[a1] - S[a0]) + (S[b1] - S[b0])
+        qo = (Q[a1] - Q[a0]) + (Q[b1] - Q[b0])
+        mi = si / ni_s
+        mo = so / no_s
+        vi = np.maximum((qi - ni_s * mi * mi) / (ni_s - 1), 0.0)
+        vo = np.maximum((qo - no_s * mo * mo) / (no_s - 1), 0.0)
+        v = vi / ni_s + vo / no_s
+        ok &= v > 0
+        depth = np.where(ok, mo - mi, np.nan)
+        snr = np.where(ok, (mo - mi) / np.sqrt(np.where(ok, v, 1.0)), np.nan)
+        return depth, snr
+
+    def share(lo, width, bins):
+        i0 = np.searchsorted(t, lo, "left")
+        i1 = np.searchsorted(t, lo + width, "left")
+        k = np.minimum(bins - 1, np.floor((t[i0:i1] - lo) / (width / bins)).astype(int))
+        return len(np.unique(k)) / bins
+
+    n_lo = math.ceil((t[0] - W - t0) / P) if P else 0
+    n_hi = math.floor((t[-1] + W - t0) / P) if P else 0
+    for n in range(n_lo, n_hi + 1):
+        c = t0 + n * (P or 0)
+        if np.searchsorted(t, c + W, "left") - np.searchsorted(t, c - W, "right") <= 0:
+            continue
+        if len(out["transits"]) >= T["MAX_LISTED"]:
+            out["listed_all"] = False
+            break
+        pd, ps = box(np.array([c]))
+        depth, snr = box(c + offs)
+        top = None
+        if np.any(np.isfinite(snr)):
+            j = int(np.argmax(np.where(np.isfinite(snr), snr, -np.inf)))
+            top = {"k": int(ks[j]), "o": float(offs[j]), "depth": float(depth[j]), "snr": float(snr[j])}
+        pred = {"depth": float(pd[0]), "snr": float(ps[0])} if math.isfinite(ps[0]) else None
+        coverage = share(c - T["HALF_IN"] * dur, dur, T["BINS_IN"])
+        ratio = top["depth"] / depth_ref if (depth_ref is not None and depth_ref > 0 and top) else None
+        shifted = bool(top and coverage >= 0.5 and abs(top["o"]) >= dur and abs(top["k"]) < K and top["snr"] >= 3
+                       and top["snr"] >= (pred["snr"] if pred else 0) + 2 and (ratio is None or 0.5 <= ratio <= 2))
+        out["transits"].append({
+            "n": n,
+            "t_pred_btjd": float(c),
+            "coverage": coverage,
+            "window_coverage": share(c - W, 2 * W, T["BINS_WIN"]),
+            "depth_pred_ppm": pred["depth"] * 1e6 if pred else None,
+            "snr_pred": pred["snr"] if pred else None,
+            "dip_offset_h": top["o"] * 24 if top else None,
+            "dip_depth_ppm": top["depth"] * 1e6 if top else None,
+            "dip_snr": top["snr"] if top else None,
+            "shifted": shifted,
+        })
+    return out
+
+
+def _median(s):
+    m = len(s)
+    return s[(m - 1) // 2] if m % 2 else (s[m // 2 - 1] + s[m // 2]) / 2
+
+
+def timing_summary(transits, dur_h):
+    """Counts, and the largest group of shifted transits whose offsets lie within dur_h of each other (the first in
+    offset order on a tie), with its median offset: negative = the dips come early."""
+    off = sorted(x["dip_offset_h"] for x in transits if x["shifted"])
+    best = (0, 0)
+    j = 0
+    for i in range(len(off)):
+        while j < len(off) and off[j] - off[i] <= dur_h:
+            j += 1
+        if j - i > best[1] - best[0]:
+            best = (i, j)
+    group = off[best[0]:best[1]]
+    return {
+        "predicted_with_data": len(transits),
+        "covered": sum(1 for x in transits if x["coverage"] >= 0.5),
+        "shifted": len(off),
+        "shifted_group": len(group),
+        "shifted_group_offset_h": _median(group) if group else None,
+    }
+
+
+def timing(folder, single=None):
+    """The timing of the bundle's predicted transits, with a summary (desk/src/recompute.js computeTiming)."""
+    with open(os.path.join(folder, "candidate.json"), "r", encoding="utf-8") as f:
+        cand = json.load(f)
+    lc = prepare(load_lightcurve(os.path.join(folder, "lightcurve.csv")))
+    period = _float(cand.get("period_days"))
+    P = None if (bool(single) or not (period > 0)) else period
+    dur = _float(cand.get("duration_hours")) / 24
+    depth = _float(cand.get("depth_ppm"))
+    out = timing_of(lc, _float(cand.get("epoch_btjd")), P, dur, depth / 1e6 if depth > 0 else None)
+    out.update(timing_summary(out["transits"], dur * 24))
+    return out
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -359,7 +498,9 @@ def main(argv):
         i = argv.index("--near")
         near = float(argv[i + 1])
     refs = compute(folder, single=single, near_btjd=near, quantity="mid_transit_time_btjd" if near is not None else None)
-    print(json.dumps({"measure_version": MEASURE_VERSION, "values": refs}, indent=1, sort_keys=True))
+    # values: the checked measurements. timing: context only (no answer field holds it).
+    print(json.dumps({"measure_version": MEASURE_VERSION, "values": refs, "timing": timing(folder, single=single)},
+                     indent=1, sort_keys=True))
     return 0
 
 

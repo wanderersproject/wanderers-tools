@@ -39,6 +39,9 @@
 #                                  cloud environment with the WANDERERS_KEY secret
 #   limit <N> | reset | show       save a limit of N units (counted as taken) and start from 0; reset the
 #                                  count; show it. WANDERERS_LIMIT, if set, overrides the saved limit
+#   limit <N>m | <N>h | --minutes <N>   save a time limit, starting now: `next` refuses a new unit when less
+#                                  than a typical unit's time is left (your own median, else 3 min for vet and
+#                                  1 for measure or look); `limit show` shows the time left; `limit clear` drops both
 #
 # Settings (environment variables; all optional, sent as request headers, each checked against the
 # fixed lists in tools/schema/answer.schema.json, and anything invalid is not sent):

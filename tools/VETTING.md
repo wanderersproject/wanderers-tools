@@ -157,7 +157,8 @@ instrumental or noise false alarms. Decide which, using only the bundle.
 
 Sometimes the dips miss the bundle's ephemeris in some sectors by hours: transit timing variations, or
 an ephemeris that has drifted. Check `individual_transits` against the predicted times in every
-sector. If they miss:
+sector; `measure`'s transit timing lists each predicted transit's coverage and the strongest dip near it, and says
+when several sit at the same offset. If they miss:
 - **The desk's numbers for those sectors are measured at the wrong times,** and so are the difference
   images in `pixels.json` if they come from them. `measure`'s depth, odd/even and centroid are then
   unreliable; trust your own fits to the real dips, and leave test D null if the pixels came from the
