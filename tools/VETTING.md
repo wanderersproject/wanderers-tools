@@ -169,6 +169,10 @@ when several sit at the same offset. If they miss:
 - **Don't call it noise or a false alarm for that reason.** Real dips of the expected depth that shift
   in time are a planet-like signal (timing variations are a sign of another planet), or an eclipsing
   binary's eccentric orbit. Judge by the dips you can see.
+- **A shift is a dip, not a step.** Look at the shifted dips in `individual_transits`: the flux should be higher on
+  both sides. A drop that stays down, or a slow ramp that jumps back at a momentum dump (a sawtooth), is the
+  spacecraft, not the signal. `measure` already skips boxes holding a dump or a gap edge and needs both sides above
+  the dip, but check the plots.
 - Cite `individual_transits` and `ephemeris_refit`, and say what you found in your tests' evidence.
 
 ## Which star

@@ -33,5 +33,6 @@ if (-not $py) {
 }
 $exe = $py[0]
 $pre = @($py | Select-Object -Skip 1)
+$env:WANDERERS_SHELL = "powershell"  # a fixed word for the desk's setup counts (DESK_BACKEND.md, "Client details")
 & $exe @pre -I (Join-Path $here "wanderers_helper.py") @args
 exit $LASTEXITCODE

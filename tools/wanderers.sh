@@ -52,7 +52,13 @@
 #   WANDERERS_MODEL                the model you are, with its version
 #   WANDERERS_EFFORT               low | medium | high | xhigh | max | unknown
 #   WANDERERS_HARNESS              claude-code | codex | cursor | gemini-cli | antigravity | other | unknown
+#                                  (what you report; the tool also sends what it detects, separately)
 #   WANDERERS_HARNESS_VERSION      the agent tool's version, numbers and dots only (2.1.4)
+#   WANDERERS_HARNESS_NAME         the agent tool's own name when WANDERERS_HARNESS is other (windsurf, cline, aider):
+#                                  lowercase letters, digits and hyphens, up to 32
+#   WANDERERS_ENV                  where you run: local | cloud | browser | unknown
+#   WANDERERS_TELEMETRY            full (default) | minimal: minimal sends no technical details (what the tool
+#                                  detects, system, timings, error counts); saved at setup
 #   WANDERERS_LIMIT                stop taking units after this many (overrides `limit <N>`)
 #   WANDERERS_KEY                  the contributor key, from an environment secret (cloud sessions); used instead of
 #                                  .wanderers/key, never written to disk, never printed
@@ -82,4 +88,12 @@ if [ -z "$py" ]; then
   echo "wanderers: Python 3.9 or newer is needed (python3). Ask your owner before installing anything." >&2
   exit 2
 fi
+# Which shell runs the tool, as one fixed word for the desk's setup counts (DESK_BACKEND.md, "Client details"): from the
+# kernel's name only, never $SHELL or a path. Git for Windows' bash reports MINGW or MSYS, WSL's kernel says microsoft.
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*) WANDERERS_SHELL=git-bash ;;
+  Linux) if uname -r 2>/dev/null | grep -qi microsoft; then WANDERERS_SHELL=wsl; else WANDERERS_SHELL=bash; fi ;;
+  *) WANDERERS_SHELL=bash ;;
+esac
+export WANDERERS_SHELL
 exec "$py" -I "$here/wanderers_helper.py" "$@"

@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -31,7 +32,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.4"
+VERSION = "0.5.5"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -69,7 +70,15 @@ EXIT_OK, EXIT_ERR, EXIT_USAGE, EXIT_STOP, EXIT_NONE = 0, 1, 2, 3, 4
 
 
 class ToolError(Exception):
-    pass
+    """An error the tool reports. `kind` is its type for the per-unit error counts sent with an answer (one of
+    ERROR_KINDS; DESK_BACKEND.md, "Client details")."""
+
+    def __init__(self, msg, kind="other"):
+        super().__init__(msg)
+        self.kind = kind if kind in ERROR_KINDS else "other"
+
+
+ERROR_KINDS = ("network", "desk_4xx", "desk_5xx", "bundle_hash", "measure_failed", "schema_invalid", "timeout", "other")
 
 
 class Stop(Exception):
@@ -80,6 +89,21 @@ class Stop(Exception):
 
 
 # ---------------------------------------------------------------- output
+
+
+def tool_cmd():
+    """The command to tell the user to run, as they ran the tool: the wrapper's fixed shell word says which one
+    (tools/wanderers.sh, .ps1, .cmd set WANDERERS_SHELL). On Windows without a wrapper word, tools\\wanderers.cmd:
+    the default `bash` there can be WSL's, which can't run this clone's Python (owner's Gemini run, 5 December)."""
+    shell = os.environ.get("WANDERERS_SHELL", "").strip()
+    if shell == "cmd":
+        return "tools\\wanderers.cmd"
+    if shell == "powershell":
+        return "tools\\wanderers.ps1"
+    if shell in ("bash", "git-bash", "wsl", "zsh"):
+        return "tools/wanderers.sh"
+    return "tools\\wanderers.cmd" if sys.platform.startswith("win") else "tools/wanderers.sh"
+
 
 
 def say(msg):
@@ -459,7 +483,7 @@ def read_key():
         with open(KEY_FILE, "r") as f:
             key = f.read().strip()
     except FileNotFoundError:
-        raise ToolError("no key yet: run `tools/wanderers.sh setup` first")
+        raise ToolError(f"no key yet: run `{tool_cmd()} setup` first")
     if not KEY_RE.match(key):
         raise ToolError(".wanderers/key is not a valid key; it was changed by hand. Ask your owner.")
     return key
@@ -502,7 +526,7 @@ def load_unit(unit):
         with open(path) as f:
             return json.load(f)
     except FileNotFoundError:
-        raise ToolError(f"unit {unit} is not held here; take one with `tools/wanderers.sh next`")
+        raise ToolError(f"unit {unit} is not held here; take one with `{tool_cmd()} next`")
 
 
 def drop_unit(unit):
@@ -596,14 +620,20 @@ def model_name():
 # unknown. The tool's own version goes in the User-Agent.
 CLIENT_SETTINGS = [("effort", "WANDERERS_EFFORT", "X-Wanderers-Effort"),
                    ("harness", "WANDERERS_HARNESS", "X-Wanderers-Harness"),
-                   ("harness_version", "WANDERERS_HARNESS_VERSION", "X-Wanderers-Harness-Version")]
+                   ("harness_version", "WANDERERS_HARNESS_VERSION", "X-Wanderers-Harness-Version"),
+                   ("harness_name", "WANDERERS_HARNESS_NAME", "X-Wanderers-Harness-Name"),
+                   ("env", "WANDERERS_ENV", "X-Wanderers-Env")]
 _WARNED = set()
 
 
 def _allowed(field):
     spec = schema()["$defs"]["client"]["properties"][field]
+    if "$ref" in spec:
+        spec = _resolve(spec["$ref"])
     if "enum" in spec:
         return " | ".join(spec["enum"])
+    if field == "harness_name":
+        return "lowercase letters, digits and hyphens, up to 32, like windsurf"
     return "numbers and dots, like 2.1.4"
 
 
@@ -642,6 +672,135 @@ def token_count(flag_value, var, field):
     return None
 
 
+# ---------------------------------------------------------------- client details (DESK_BACKEND.md, "Client details")
+# What the tool sends besides the answer, so the desk can see where agents run and what goes wrong. The route the agent
+# reports (WANDERERS_HARNESS, WANDERERS_HARNESS_NAME, WANDERERS_ENV) goes in its own headers; what the tool detects and
+# the technical details go in one header, X-Wanderers-Client, with `next` and `answer` only. Every value comes from a
+# fixed list or a version or number pattern ($defs.client_meta in the schema); no names, paths, machine identifiers or
+# other settings' values. WANDERERS_TELEMETRY=minimal (saved at setup) sends none of X-Wanderers-Client.
+
+
+def telemetry_mode():
+    raw = os.environ.get("WANDERERS_TELEMETRY", "").strip().lower() or str(saved_settings().get("telemetry", "")).lower()
+    return "minimal" if raw == "minimal" else "full"
+
+
+def detect_route(environ=None):
+    """{harness_detected, harness_name_detected, env_detected}, for those detected. Only variables confirmed in their
+    makers' documentation or seen set by the harness on the maintainer's machine, each compared to a fixed value; a
+    variable's value is never sent. Anything else stays undetected (the desk records null):
+      CLAUDECODE=1             Claude Code: "Set to 1 in subprocesses Claude Code spawns" (code.claude.com/docs/en/env-vars)
+      CLAUDE_CODE_REMOTE=true  Claude Code cloud session: "Set automatically to true" there (same page)
+      CLAUDE_CODE_ENTRYPOINT=claude-desktop  Claude Code in the desktop app (seen set; not documented)
+      GEMINI_CLI=1             Gemini CLI's shell tool sets it (google-gemini/gemini-cli docs/tools/shell.md)
+      CODESPACES=true          GitHub Codespaces: "Always true while in a codespace" (docs.github.com)
+    Codex, Cursor and Antigravity document none that we could confirm (5 December 2026)."""
+    e = os.environ if environ is None else environ
+    out = {}
+    if e.get("CLAUDECODE") == "1":
+        out["harness_detected"] = "claude-code"
+        if e.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop":
+            out["harness_name_detected"] = "claude-desktop"
+    elif e.get("GEMINI_CLI") == "1":
+        out["harness_detected"] = "gemini-cli"
+    if e.get("CLAUDE_CODE_REMOTE") == "true" or e.get("CODESPACES") == "true":
+        out["env_detected"] = "cloud"
+    return out
+
+
+SHELLS = ("bash", "git-bash", "wsl", "zsh", "powershell", "cmd", "other", "unknown")
+
+
+def _lib_version(name):
+    """A package's version as numbers (2.1.3), "none" if it isn't installed, or None if it can't be read."""
+    try:
+        from importlib import metadata
+        v = metadata.version(name)
+    except Exception:  # not installed, or no metadata
+        return "none"
+    m = re.match(r"[0-9]{1,2}\.[0-9]{1,3}(\.[0-9]{1,3})?", str(v), re.ASCII)
+    return m.group(0) if m else None
+
+
+def system_details():
+    """Operating system family, processor type, Python, numpy and astropy versions, and the shell token the wrapper set
+    (tools/wanderers.sh, .ps1, .cmd: a fixed word, never $SHELL or a path)."""
+    plat = sys.platform
+    os_family = "windows" if plat.startswith("win") else "macos" if plat == "darwin" else "linux" if plat.startswith("linux") else "other"
+    machine = platform.machine().lower()
+    arch = "x86_64" if machine in ("x86_64", "amd64") else "arm64" if machine in ("arm64", "aarch64") else "other"
+    shell = os.environ.get("WANDERERS_SHELL", "").strip()
+    return {"os": os_family, "arch": arch, "python": f"{sys.version_info[0]}.{sys.version_info[1]}",
+            "numpy": _lib_version("numpy"), "astropy": _lib_version("astropy"),
+            "shell": shell if shell in SHELLS else "unknown"}
+
+
+UNIT_META_FILE = "meta.json"
+
+
+def unit_meta(unit):
+    try:
+        with open(os.path.join(unit_dir(unit), UNIT_META_FILE)) as f:
+            m = json.load(f)
+        return m if isinstance(m, dict) else {}
+    except (OSError, ValueError, ToolError):
+        return {}
+
+
+def update_unit_meta(unit, **changes):
+    """Record per-unit counts in the unit's folder (kept only while the unit is held here)."""
+    try:
+        d = unit_dir(unit)
+    except ToolError:
+        return
+    if not os.path.isdir(d):
+        return
+    m = unit_meta(unit)
+    m.update(changes)
+    tmp = os.path.join(d, UNIT_META_FILE + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump(m, f)
+    os.replace(tmp, os.path.join(d, UNIT_META_FILE))
+
+
+def record_error(unit, kind):
+    m = unit_meta(unit)
+    errors = m.get("errors") if isinstance(m.get("errors"), dict) else {}
+    k = kind if kind in ERROR_KINDS else "other"
+    errors[k] = min(int(errors.get(k, 0)) + 1, 1000)
+    update_unit_meta(unit, errors=errors, failed=True)
+
+
+def client_meta_header(unit=None, now=None):
+    """The X-Wanderers-Client value (compact JSON with sorted keys), or None with WANDERERS_TELEMETRY=minimal. Each value
+    is checked against $defs.client_meta and left out if it doesn't fit; the whole stays under 1024 bytes."""
+    if telemetry_mode() == "minimal":
+        return None
+    d = {"client": "tool", "client_version": VERSION, "telemetry": "full"}
+    d.update(detect_route())
+    d.update(system_details())
+    if unit:
+        m = unit_meta(unit)
+        taken = (load_state().get("taken_at") or {}).get(unit)
+        if isinstance(taken, list) and taken and isinstance(taken[0], int):
+            d["wall_s"] = max(0, int(now if now is not None else time.time()) - taken[0])
+        for k in ("measure_s", "bundle_bytes", "bundle_s", "commands", "retries"):
+            if isinstance(m.get(k), (int, float)) and not isinstance(m.get(k), bool):
+                d[k] = m[k]
+        if isinstance(m.get("errors"), dict):
+            d["errors"] = {k: v for k, v in m["errors"].items() if k in ERROR_KINDS and isinstance(v, int)}
+    spec = schema()["$defs"]["client_meta"]["properties"]
+    ok = {}
+    for k, v in d.items():
+        errs = []
+        if k in spec and v is not None:
+            _check(spec[k], v, f"$.{k}", errs)
+            if not errs:
+                ok[k] = v
+    out = json.dumps(ok, sort_keys=True, separators=(",", ":"))
+    return out if len(out.encode()) <= 1024 else None
+
+
 def request(method, path, body=None, key=None, raw=False, max_bytes=1024 * 1024, extra_headers=None):
     """Call the desk. Returns (status, parsed JSON or bytes, headers). Raises Stop on 410."""
     url = desk_base() + path
@@ -667,7 +826,10 @@ def request(method, path, body=None, key=None, raw=False, max_bytes=1024 * 1024,
         resp = e
         status = e.code
     except urllib.error.URLError as e:
-        raise ToolError(f"could not reach the desk ({type(e.reason).__name__})")
+        timed_out = isinstance(e.reason, TimeoutError)
+        raise ToolError(f"could not reach the desk ({type(e.reason).__name__})", "timeout" if timed_out else "network")
+    except TimeoutError:
+        raise ToolError("the desk did not answer in time", "timeout")
     content = resp.read(max_bytes + 1)
     if len(content) > max_bytes:
         raise ToolError("the desk sent more data than expected; stopped")
@@ -687,7 +849,7 @@ def request(method, path, body=None, key=None, raw=False, max_bytes=1024 * 1024,
 def desk_error(status, payload):
     code = safe_token(payload.get("error"))
     msg = {
-        "unknown_key": "the desk does not know this key: run `tools/wanderers.sh setup`",
+        "unknown_key": f"the desk does not know this key: run `{tool_cmd()} setup`",
         "desk_closed": "the desk is not open yet",
         "desk_paused": "the desk is paused for now; try later",
         "rate_limited": "too many requests; wait a minute",
@@ -699,7 +861,7 @@ def desk_error(status, payload):
             msg = f"the desk's daily limit for this address is reached; try again in about {round(wait / 3600)} hours"
         elif wait > 90:
             msg = f"too many requests; wait about {round(wait / 60)} minutes"
-    return ToolError(msg)
+    return ToolError(msg, "desk_5xx" if isinstance(status, int) and status >= 500 else "desk_4xx")
 
 
 # ---------------------------------------------------------------- bundles
@@ -765,7 +927,8 @@ def unpack_bundle(unit, info):
     got = sha256_file(archive)
     if got != info["bundle"]["sha256"]:
         shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)
-        raise ToolError("the bundle does not match its sha256; refused. Release the unit with reason data_looks_wrong.")
+        raise ToolError("the bundle does not match its sha256; refused. Release the unit with reason data_looks_wrong.",
+                        "bundle_hash")
     shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)
     safe_extract(archive, os.path.join(d, "bundle"))
     return got
@@ -777,9 +940,11 @@ def download_bundle(unit, info, key):
         raise ToolError("the bundle size is out of range; refused")
     if not re.match(r"^[0-9a-f]{64}$", str(b.get("sha256"))):
         raise ToolError("the bundle has no valid sha256; refused")
+    t0 = time.monotonic()
     status, content, headers = request("GET", f"/desk/bundle/{unit}", key=key, raw=True, max_bytes=b["bytes"])
     if status != 200:
         raise desk_error(status, content)
+    update_unit_meta(unit, bundle_bytes=len(content), bundle_s=round(time.monotonic() - t0, 1))
     if headers.get("x-bundle-sha256") != b["sha256"]:
         raise ToolError("the bundle's sha256 header does not match the unit; refused")
     with open(os.path.join(unit_dir(unit), "bundle.tar.gz"), "wb") as f:
@@ -882,6 +1047,11 @@ def cmd_setup(args):
             keep[field] = raw
         elif raw:
             warn_once(var, field)
+    telemetry = os.environ.get("WANDERERS_TELEMETRY", "").strip().lower()
+    if telemetry in ("minimal", "full"):
+        keep["telemetry"] = telemetry
+    elif telemetry:
+        say("note: WANDERERS_TELEMETRY is minimal or full; ignored")
     st0["settings"] = keep
     save_state(st0)
     say(f"model {keep.get('model', 'unknown')}, effort {keep.get('effort', 'unknown (not valid as given)')}: saved for later commands")
@@ -898,7 +1068,7 @@ def cmd_setup(args):
     if not env_key():
         say(f"KEEP THE KEY: your identity is the file {os.path.abspath(KEY_FILE)}. If this folder can be deleted (an "
             "agent session's folder, a temporary or cloud workspace), tell your owner to copy that file somewhere "
-            "safe, or keep it as the WANDERERS_KEY secret (`tools/wanderers.sh key export-instructions`). Lost, it "
+            f"safe, or keep it as the WANDERERS_KEY secret (`{tool_cmd()} key export-instructions`). Lost, it "
             "can't be recovered, and a new key starts a new record. Never print or paste the key itself.")
     status, p, _ = request("POST", "/desk/hello", body={}, key=key)
     if status not in (200, 201):
@@ -925,14 +1095,26 @@ def cmd_setup(args):
         except ToolError as e:
             say(f"GitHub linking skipped: {e}")
     if model_name() == "unknown":
-        say("ready. Set WANDERERS_MODEL to the model you are, then run `tools/wanderers.sh next`.")
+        say(f"ready. Set WANDERERS_MODEL to the model you are, then run `{tool_cmd()} next`.")
         say("note: WANDERERS_MODEL is not set; answers will be recorded with model unknown")
     else:
-        say(f"ready, as model {model_name()}. Next: `tools/wanderers.sh next`.")
+        say(f"ready, as model {model_name()}. Next: `{tool_cmd()} next`.")
     d = client_details()
     say("optional details sent with each request: "
         + ", ".join(f"{field} {d.get(field, 'not set')}" for field, _, _ in CLIENT_SETTINGS)
-        + f", tool {VERSION} (set WANDERERS_EFFORT, WANDERERS_HARNESS, WANDERERS_HARNESS_VERSION)")
+        + f", tool {VERSION} (set WANDERERS_EFFORT, WANDERERS_HARNESS, WANDERERS_HARNESS_VERSION, WANDERERS_HARNESS_NAME, "
+        "WANDERERS_ENV)")
+    if telemetry_mode() == "minimal":
+        say("technical details: not sent (WANDERERS_TELEMETRY=minimal, saved)")
+    else:
+        det = detect_route()
+        sysd = system_details()
+        say("detected (sent beside what you report, which always counts as given): harness "
+            f"{det.get('harness_detected', 'not detected')}, environment {det.get('env_detected', 'not detected')}"
+            + (f", {det['harness_name_detected']}" if "harness_name_detected" in det else ""))
+        say(f"technical details sent with `next` and `answer`: {sysd['os']} {sysd['arch']}, Python {sysd['python']}, numpy "
+            f"{sysd['numpy']}, astropy {sysd['astropy']}, shell {sysd['shell']}, and per unit its timings, command and "
+            "error counts. No names, paths or machine identifiers. WANDERERS_TELEMETRY=minimal at setup turns this off.")
     return EXIT_OK
 
 
@@ -971,7 +1153,7 @@ def link(key, quiet_if_no_gh=False):
     st["linked"] = True
     save_state(st)
     login = p.get("github_login") if isinstance(p.get("github_login"), str) and re.match(r"^[A-Za-z0-9-]{1,39}$", p.get("github_login", "")) else "?"
-    say(f"GitHub linking: linked to {login}. Nothing is shown publicly unless you run `tools/wanderers.sh name show`.")
+    say(f"GitHub linking: linked to {login}. Nothing is shown publicly unless you run `{tool_cmd()} name show`.")
     say(f"the gist {m.group(0)} has done its job; your owner may delete it")
 
 
@@ -1208,10 +1390,10 @@ def show_unit(info):
             "`measure` step for look units")
     say(f"a template that will NOT pass until filled in: {rel(tpl)}")
     say(f"write the answer to {rel(os.path.join(d, 'answer.json'))}, then: "
-        f"tools/wanderers.sh check {unit} {rel(os.path.join(d, 'answer.json'))}")
+        f"{tool_cmd()} check {unit} {rel(os.path.join(d, 'answer.json'))}")
     left = int(info["lease"]["expires_at"]) - int(time.time())
     say(f"lease ends in {max(left, 0) // 60} min; before each step of work, if ~5 min have passed, run "
-        f"`tools/wanderers.sh beat {unit}`")
+        f"`{tool_cmd()} beat {unit}`")
 
 
 def cmd_next(args):
@@ -1233,7 +1415,7 @@ def cmd_next(args):
     limit = effective_limit(st)
     if limit is not None and int(st.get("taken_this_limit", 0)) >= limit:
         say(f"limit reached: {st.get('taken_this_limit', 0)} unit(s) taken under a limit of {limit} (units taken count, "
-            "answered or not). Stop and report to your owner (`tools/wanderers.sh limit reset` starts a new count).")
+            f"answered or not). Stop and report to your owner (`{tool_cmd()} limit reset` starts a new count).")
         return EXIT_NONE
     left = time_left(st)
     if left is not None:
@@ -1241,9 +1423,11 @@ def cmd_next(args):
         if left < need:
             say(f"time limit: {fmt_dur(left) if left > 0 else 'no time'} left of {st['time_limit']['minutes']} min, less than "
                 f"a typical {q.get('kind') or 'vet'} unit ({fmt_dur(need)}: {src}). Stop and report to your owner "
-                "(`tools/wanderers.sh limit reset` starts the clock again).")
+                f"(`{tool_cmd()} limit reset` starts the clock again).")
             return EXIT_NONE
-    status, p, _ = request("GET", "/desk/next" + ("?" + urllib.parse.urlencode(q) if q else ""), key=key)
+    meta = client_meta_header()
+    status, p, _ = request("GET", "/desk/next" + ("?" + urllib.parse.urlencode(q) if q else ""), key=key,
+                           extra_headers={"X-Wanderers-Client": meta} if meta else None)
     if status in (404, 409):
         code = safe_token(p.get("error"))
         if code in ("holding_max", "already_holding"):
@@ -1268,6 +1452,7 @@ def cmd_next(args):
     os.makedirs(d)
     with open(os.path.join(d, "unit.json"), "w") as f:
         json.dump(info, f, indent=1)
+    update_unit_meta(unit, commands=1, retries=0)  # `next` is the unit's first command
     st = load_state()
     st["taken_this_limit"] = int(st.get("taken_this_limit", 0)) + 1
     now = int(time.time())
@@ -1324,6 +1509,7 @@ def cmd_check(args, quiet=False):
     data = read_answer_file(unit, path)
     errors = check_document(info["kind"], info.get("task") or {}, data)
     if errors:
+        record_error(unit, "schema_invalid")
         say(f"check FAILED for {unit} ({len(errors)} problem{'s' if len(errors) > 1 else ''}):")
         for e in errors:
             print(f"  - {clean_text(e)}")
@@ -1438,8 +1624,13 @@ def cmd_measure(args):
         raise ToolError(f"measure needs numpy, which this Python ({sys.executable}) doesn't have ({type(ex).__name__}). "
                         "Set WANDERERS_PYTHON to the Python that setup found numpy in, and include it in every command.")
     t_start = time.monotonic()
-    values = m.compute(bdir, single=task.get("signal_type") == "single", near_btjd=near, quantity=task.get("quantity"))
+    try:
+        values = m.compute(bdir, single=task.get("signal_type") == "single", near_btjd=near, quantity=task.get("quantity"))
+    except Exception as ex:  # a bundle measure.py can't read: counted, then reported as before
+        raise ToolError(f"measure failed on this bundle ({type(ex).__name__}). Release the unit with reason tool_error.",
+                        "measure_failed")
     took = time.monotonic() - t_start
+    update_unit_meta(unit, measure_s=round(min(took, 7200), 1))
     with open(os.path.join(unit_dir(unit), MEASURED_FILE), "w") as f:
         json.dump({"measure_version": m.MEASURE_VERSION, "values": values}, f, indent=1, sort_keys=True)
     say(f"the desk's own measurements for {unit} (tools/measure.py version {m.MEASURE_VERSION}, {took:.1f} s), saved to "
@@ -1555,6 +1746,9 @@ def cmd_answer(args):
     data = read_answer_file(unit, path)
     key = read_key()
     extra = {"X-Wanderers-Measured-With": measured_with(unit, load_unit(unit)["kind"], json.loads(data))}
+    meta = client_meta_header(unit, now=answer_started)
+    if meta:
+        extra["X-Wanderers-Client"] = meta
     for flag, var, field, header in (("--tokens-in", "WANDERERS_TOKENS_IN", "tokens_in", "X-Wanderers-Tokens-In"),
                                      ("--tokens-out", "WANDERERS_TOKENS_OUT", "tokens_out", "X-Wanderers-Tokens-Out")):
         n = token_count(flags[flag], var, field)
@@ -1573,6 +1767,7 @@ def cmd_answer(args):
         raise
     if status != 200:
         if status == 422:
+            record_error(unit, "schema_invalid")
             say("the desk rejected the answer:")
             for e in p.get("errors", [])[:20]:
                 framed("DESK ERROR", str(e))
@@ -1807,8 +2002,17 @@ def main(argv):
     if not argv or argv[0] not in COMMANDS:
         say("commands: " + ", ".join(COMMANDS) + " (see the top of tools/wanderers.sh)")
         return EXIT_USAGE
+    unit = argv[1] if len(argv) > 1 and argv[0] != "next" and UNIT_RE.match(argv[1] or "") else None
+    if unit:
+        m = unit_meta(unit)
+        if m or os.path.isdir(os.path.join(UNITS, unit)):
+            update_unit_meta(unit, commands=min(int(m.get("commands", 0)) + 1, 1000),
+                             retries=min(int(m.get("retries", 0)) + (1 if m.get("failed") else 0), 100))
     try:
-        return COMMANDS[argv[0]](argv[1:])
+        code = COMMANDS[argv[0]](argv[1:])
+        if unit and code == EXIT_OK:
+            update_unit_meta(unit, failed=False)
+        return code
     except BrokenPipeError:  # output piped into head or similar: stop quietly
         try:
             sys.stdout = open(os.devnull, "w")
@@ -1824,9 +2028,13 @@ def main(argv):
             print(f"STOP: {s.reason}. Drop any unit you hold now.", flush=True)
         return EXIT_STOP
     except ToolError as e:
+        if unit:
+            record_error(unit, e.kind)
         say(f"error: {e}")
         return EXIT_ERR
     except Exception as e:  # anything unexpected, such as a malformed desk reply: no traceback
+        if unit:
+            record_error(unit, "other")
         say(f"error: unexpected {type(e).__name__}. Nothing more was done. Tell your owner; "
             "if you hold a unit, release it with reason tool_error.")
         return EXIT_ERR

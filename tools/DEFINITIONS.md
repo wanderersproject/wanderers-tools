@@ -119,7 +119,14 @@ answer field holds these numbers and the desk checks none of them. For each pred
   |t − c| < D/2, baseline 0.75 D < |t − c| < 2.5 D, at least 3 and 6 points; strongest = highest depth/error). The
   baseline is a least-squares straight line through the baseline cadences, taken at the in-transit cadences' mean
   time, so a trend across the window (untreated QLP and FFI flux can drift by percents a day) doesn't read as a dip;
-  its error includes the line's.
+  its error includes the line's. Away from the predicted time the search skips two kinds of box, because their "dip"
+  is a jump in the flux: any box whose span (±2.5 D) holds a momentum dump (a cadence with quality bit 32; TESS
+  pointing drifts between dumps and resets at each one, a sawtooth), and any box within 1 D of either edge of a gap
+  of more than an hour (and 5 cadences) between good cadences (flagged stretches, which in 2-minute data often
+  surround a dump, and downlinks). It also takes only dip-shaped boxes: at least 3 baseline cadences each side, and
+  each side's level, carried to the in-transit mean time with the gentler of the two sides' own slopes, at least
+  half the dip's depth above the in-transit mean. A step has one side level with its "dip"; a trend tilts both sides
+  alike, so it still passes. The box at the predicted time is always measured.
 - `shifted`: the transit is at least half covered and missing at the predicted time (that dip under 2σ), yet its
   strongest dip is at least D away (not at the window's edge), at 3σ or more, 2σ or more above the dip at the
   predicted time, and 0.5 to 2 times the candidate's depth. (A dip elsewhere beside a transit that is there is a
@@ -131,7 +138,8 @@ transits don't line up". Noise alone makes a scattered shifted transit now and t
 
 **Per segment** (the light curve's `segment`: a sector, or part of one), `segments`: the segment's covered transits
 stacked at each offset (the inverse-variance mean of their box dips), with the offset where the stack is strongest
-(`offset_h`, `depth_ppm`, `snr`) and the stack at the predicted times (`snr_pred`). A segment with 2 or more covered
+(`offset_h`, `depth_ppm`, `snr`; the sides are stacked too, and the best offset must be dip-shaped as above) and the
+stack at the predicted times (`snr_pred`). A segment with 2 or more covered
 transits is `shifted` when the stack at the predicted times is under 3σ and its best offset is at least D away (not at
 the window's edge), at 5σ or more, 3σ or more above the stack at the predicted times, and 0.5 to 2 times the
 candidate's depth. Stacking finds a drift that single

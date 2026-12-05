@@ -465,23 +465,27 @@ def compute(folder, single=None, near_btjd=None, quantity=None):
 TIMING = {"WINDOW_D": 3, "WINDOW_P": 0.1, "HALF_IN": 0.5, "OUT_LO": 0.75, "OUT_HI": 2.5, "BINS_IN": 10, "BINS_WIN": 40,
           "MAX_LISTED": 400, "OUTLIER_X": 4, "OUTLIER_SNR": 5, "SEG_SNR": 5, "SEG_GAIN": 3,
           "PRED_MAX": 2, "SEG_PRED_MAX": 3,
-          "SEG_MIN": 2}
+          "SEG_MIN": 2, "SIDE_N": 3, "SIDE_MIN": 0.5, "DUMP_BIT": 32, "GAP_H": 1, "GAP_X": 5, "DUMP_D": 2.5, "EDGE_D": 1}
 
 
-def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
+def timing_of(lc, t0, P, dur, depth_ref=None, segments=None, breaks=None):
     """Per-transit timing: context, not a checked measurement (desk/src/recompute.js timingOf, line by line).
 
     For each predicted transit with data in its window (+-max(3 D, 0.1 P), or +-3 D for a single dip): the share of the
     transit (10 bins over |dt| < D/2) and of the window (40 bins) holding data, the box dip at the predicted time, and the
     strongest box dip in the window (centres every D/10; in transit |t - c| < D/2, baseline 0.75 D < |t - c| < 2.5 D, at
-    least 3 and 6 points; strongest = highest depth/error). `shifted`: the transit is at least half covered, yet that
+    least 3 and 6 points; strongest = highest depth/error; off the predicted time, only boxes with no break (breaks:
+    {dumps, edges} from timing_breaks: no dump within DUMP_D durations of their centre, no gap edge within EDGE_D), at
+    least SIDE_N cadences of baseline each side, and dip-shaped: each side's level, carried to the in-transit mean time
+    with the gentler of the two sides' own slopes, at least SIDE_MIN x the depth above the in-transit mean). `shifted`: the transit is at least half covered, yet that
     dip is at least D away (not at the window's edge), at 3 sigma or more, 2 sigma or more above the dip at the
     predicted time, and 0.5 to 2 times depth_ref (when given). Dips that sit hours off at the same offset in several
     transits mean the ephemeris has drifted (VETTING "When the transits don't line up").
 
     Outliers: covered transits whose dip at the predicted time is 4 x the median covered dip or more (depth_ref when
     that median isn't positive), at 5 sigma or more. Per segment (segments: [{segment, lo, hi}]): the covered transits
-    stacked at each offset (inverse-variance mean); with 2 or more of them, shifted when the best offset is at least D away (not at the edge),
+    stacked at each offset (inverse-variance mean, the sides too; the best offset is dip-shaped); with 2 or more of them,
+    shifted when the best offset is at least D away (not at the edge),
     at 5 sigma or more, 3 sigma above the stack at the predicted times, and 0.5 to 2 x depth_ref.
     """
     T = TIMING
@@ -545,7 +549,23 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
         ok &= v > 0
         depth = np.where(ok, base - mi, np.nan)
         snr = np.where(ok, (base - mi) / np.sqrt(np.where(ok, v, 1.0)), np.nan)
-        return depth, np.where(ok, v, np.nan), snr
+        # Shape: each side's level carried to the in-transit mean time with the gentler of the two sides' own slopes,
+        # less the in-transit mean (NaN when a side has fewer than SIDE_N cadences).
+        nl, nr = rng(P1, a0, a1), rng(P1, b0, b1)
+        sides = ok & (nl >= T["SIDE_N"]) & (nr >= T["SIDE_N"])
+        nl_s = np.where(sides, nl, 1.0)
+        nr_s = np.where(sides, nr, 1.0)
+        xl, yl = rng(PX, a0, a1) / nl_s, rng(PY, a0, a1) / nl_s
+        xr, yr = rng(PX, b0, b1) / nr_s, rng(PY, b0, b1) / nr_s
+        lxx = rng(PXX, a0, a1) - nl_s * xl * xl
+        rxx = rng(PXX, b0, b1) - nr_s * xr * xr
+        sides &= (lxx > 0) & (rxx > 0)
+        ls = (rng(PXY, a0, a1) - nl_s * xl * yl) / np.where(sides, lxx, 1.0)
+        rs = (rng(PXY, b0, b1) - nr_s * xr * yr) / np.where(sides, rxx, 1.0)
+        sl = np.where(np.abs(ls) <= np.abs(rs), ls, rs)
+        left = np.where(sides, yl + sl * (xi - xl) - mi, np.nan)
+        right = np.where(sides, yr + sl * (xi - xr) - mi, np.nan)
+        return depth, np.where(ok, v, np.nan), snr, left, right
 
     def seg_of(c):
         if not segments:
@@ -557,6 +577,24 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
                 best = (d, s["segment"])
         return best[1]
 
+    dumps = np.asarray((breaks or {}).get("dumps", []), dtype=float)
+    edges = np.asarray((breaks or {}).get("edges", []), dtype=float)
+
+    def near(a, cc, w):
+        if not len(a):
+            return np.zeros(len(cc), dtype=bool)
+        i = np.searchsorted(a, cc - w, "right")
+        return (i < len(a)) & (a[np.minimum(i, len(a) - 1)] < cc + w)
+
+    def near_break(cc):
+        """A dump within DUMP_D durations of each centre in cc, or a gap edge within EDGE_D (recompute.js nearBreak)."""
+        return near(dumps, cc, T["DUMP_D"] * dur) | near(edges, cc, T["EDGE_D"] * dur)
+
+    def shaped(depth, left, right):
+        with np.errstate(invalid="ignore"):
+            return np.isfinite(left) & (left >= T["SIDE_MIN"] * depth) & (right >= T["SIDE_MIN"] * depth)
+
+    zero = ks == 0
     scans = []
 
     def share(lo, width, bins):
@@ -574,12 +612,17 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
         if len(out["transits"]) >= T["MAX_LISTED"]:
             out["listed_all"] = False
             break
-        pd, _, ps = box(np.array([c]), c)
-        depth, var, snr = box(c + offs, c)
-        scans.append((depth, var))
+        pd, _, ps, _, _ = box(np.array([c]), c)
+        depth, var, snr, left, right = box(c + offs, c)
+        # Off the predicted time: only boxes clear of breaks and with a side of baseline each way.
+        use = np.isfinite(snr) & (zero | (np.isfinite(left) & ~near_break(c + offs)))
+        depth, var, snr = (np.where(use, a, np.nan) for a in (depth, var, snr))
+        left, right = (np.where(use & ~zero, a, np.nan) for a in (left, right))
+        scans.append((depth, var, left, right))
         top = None
-        if np.any(np.isfinite(snr)):
-            j = int(np.argmax(np.where(np.isfinite(snr), snr, -np.inf)))
+        cand_top = use & (zero | shaped(depth, left, right))
+        if np.any(cand_top):
+            j = int(np.argmax(np.where(cand_top, snr, -np.inf)))
             top = {"k": int(ks[j]), "o": float(offs[j]), "depth": float(depth[j]), "snr": float(snr[j])}
         pred = {"depth": float(pd[0]), "snr": float(ps[0])} if math.isfinite(ps[0]) else None
         coverage = share(c - T["HALF_IN"] * dur, dur, T["BINS_IN"])
@@ -619,16 +662,24 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
     for seg, idx in groups.values():
         sw = np.zeros(2 * K + 1)
         sd = np.zeros(2 * K + 1)
+        sl = np.zeros(2 * K + 1)
+        sr = np.zeros(2 * K + 1)
         for i in idx:
-            d, v = scans[i]
+            d, v, lft, rgt = scans[i]
             ok = np.isfinite(v)
-            sw = sw + np.where(ok, 1 / np.where(ok, v, 1.0), 0.0)
-            sd = sd + np.where(ok, np.where(ok, d, 0.0) / np.where(ok, v, 1.0), 0.0)
+            v1 = np.where(ok, v, 1.0)
+            sw = sw + np.where(ok, 1 / v1, 0.0)
+            sd = sd + np.where(ok, np.where(ok, d, 0.0) / v1, 0.0)
+            side = ok & ~zero
+            sl = sl + np.where(side, np.where(side, lft, 0.0) / v1, 0.0)
+            sr = sr + np.where(side, np.where(side, rgt, 0.0) / v1, 0.0)
         has = sw > 0
-        snr = np.where(has, sd / np.sqrt(np.where(has, sw, 1.0)), -np.inf)
+        sw1 = np.where(has, sw, 1.0)
+        snr = np.where(has, sd / np.sqrt(sw1), -np.inf)
+        cand_best = has & (zero | shaped(np.where(has, sd / sw1, np.nan), np.where(has & ~zero, sl / sw1, np.nan), sr / sw1))
         best = at0 = None
-        if has.any():
-            j = int(np.argmax(snr))
+        if cand_best.any():
+            j = int(np.argmax(np.where(cand_best, snr, -np.inf)))
             best = {"k": j - K, "depth": float(sd[j] / sw[j]), "snr": float(snr[j])}
         if has[K]:
             at0 = {"depth": float(sd[K] / sw[K]), "snr": float(snr[K])}
@@ -648,6 +699,25 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
                             and (ratio is None or 0.5 <= ratio <= 2)),
         })
     return out
+
+
+def timing_breaks(cols):
+    """The times the shift search keeps clear of, each list sorted (desk/src/recompute.js timingBreaks): "dumps", every
+    momentum dump (quality bit 32, the reaction-wheel desaturation), and "edges", both edges of every gap between good
+    cadences longer than GAP_H hours and GAP_X times the median spacing of good cadences."""
+    T = TIMING
+    t, q, f = cols["time"], cols["quality"], cols["flux"]
+    fin = np.isfinite(t)
+    qf = np.isfinite(q)
+    dump = fin & qf & ((np.where(qf, q, 0).astype(np.int64) & T["DUMP_BIT"]) != 0)
+    edges = []
+    good = np.sort(t[fin & (q == 0) & np.isfinite(f)])
+    if len(good) > 1:
+        gaps = np.diff(good)
+        lim = max(T["GAP_H"] / 24, T["GAP_X"] * _median(sorted(gaps.tolist())))
+        for i in np.nonzero(gaps > lim)[0]:
+            edges += [float(good[i]), float(good[i + 1])]
+    return {"dumps": sorted(float(x) for x in t[dump]), "edges": edges}
 
 
 def segment_spans(cols):
@@ -706,7 +776,8 @@ def timing(folder, single=None):
     P = None if (bool(single) or not (period > 0)) else period
     dur = _float(cand.get("duration_hours")) / 24
     depth = _float(cand.get("depth_ppm"))
-    out = timing_of(lc, _float(cand.get("epoch_btjd")), P, dur, depth / 1e6 if depth > 0 else None, segment_spans(cols))
+    out = timing_of(lc, _float(cand.get("epoch_btjd")), P, dur, depth / 1e6 if depth > 0 else None, segment_spans(cols),
+                    timing_breaks(cols))
     out.update(timing_summary(out["transits"], dur * 24, out["segments"]))
     return out
 

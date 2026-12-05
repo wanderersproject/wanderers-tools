@@ -223,9 +223,51 @@
         "tool_version": { "$ref": "#/$defs/version" },
         "tokens_in": { "$ref": "#/$defs/token_count" },
         "tokens_out": { "$ref": "#/$defs/token_count" },
-        "measured_with": { "description": "Set by the tool, not the agent: helper-<version> when every measurement in the answer matches tools/measure.py's output for that unit, own when any differs or the helper was not run, none when the answer gives no measurement the helper computes.", "type": "string", "pattern": "^(helper-[0-9]{1,3}|own|none)$" }
+        "measured_with": { "description": "Set by the tool, not the agent: helper-<version> when every measurement in the answer matches tools/measure.py's output for that unit, own when any differs or the helper was not run, none when the answer gives no measurement the helper computes.", "type": "string", "pattern": "^(helper-[0-9]{1,3}|own|none)$" },
+        "harness_name": { "description": "The tool's own name when harness doesn't list it (windsurf, cline, aider...), as reported (WANDERERS_HARNESS_NAME).", "$ref": "#/$defs/slug" },
+        "env": { "description": "Where the agent runs, as reported (WANDERERS_ENV): local, cloud, browser or unknown.", "$ref": "#/$defs/env" }
       }
     },
+    "client_meta": {
+      "description": "Optional technical details sent by the tool and page as one header, X-Wanderers-Client (compact JSON, at most 1024 bytes; DESK_BACKEND.md, 'Client details'). No free text, names, paths or machine identifiers. Unknown keys are dropped and each invalid value is stored as null; nothing is echoed back.",
+      "type": "object",
+      "properties": {
+        "harness_detected": { "enum": ["claude-code", "codex", "cursor", "gemini-cli", "antigravity", "browser", "other", "unknown"] },
+        "harness_name_detected": { "$ref": "#/$defs/slug" },
+        "env_detected": { "$ref": "#/$defs/env" },
+        "os": { "enum": ["windows", "macos", "linux", "other"] },
+        "arch": { "enum": ["x86_64", "arm64", "other"] },
+        "python": { "type": "string", "pattern": "^3[.][0-9]{1,2}$" },
+        "numpy": { "$ref": "#/$defs/lib_version" },
+        "astropy": { "$ref": "#/$defs/lib_version" },
+        "shell": { "enum": ["bash", "git-bash", "wsl", "zsh", "powershell", "cmd", "other", "unknown"] },
+        "client": { "enum": ["tool", "page"] },
+        "client_version": { "$ref": "#/$defs/version" },
+        "telemetry": { "enum": ["full", "minimal"] },
+        "wall_s": { "type": "integer", "minimum": 0, "maximum": 172800 },
+        "measure_s": { "type": "number", "minimum": 0, "maximum": 7200 },
+        "bundle_bytes": { "type": "integer", "minimum": 0, "maximum": 52428800 },
+        "bundle_s": { "type": "number", "minimum": 0, "maximum": 3600 },
+        "commands": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "retries": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "errors": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "network": { "$ref": "#/$defs/error_count" }, "desk_4xx": { "$ref": "#/$defs/error_count" },
+            "desk_5xx": { "$ref": "#/$defs/error_count" }, "bundle_hash": { "$ref": "#/$defs/error_count" },
+            "measure_failed": { "$ref": "#/$defs/error_count" }, "schema_invalid": { "$ref": "#/$defs/error_count" },
+            "timeout": { "$ref": "#/$defs/error_count" }, "other": { "$ref": "#/$defs/error_count" }
+          }
+        },
+        "plots_viewed": { "type": "boolean" },
+        "checklist_run": { "type": "boolean" }
+      }
+    },
+    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+    "env": { "enum": ["local", "cloud", "browser", "unknown"] },
+    "lib_version": { "type": "string", "pattern": "^([0-9]{1,2}[.][0-9]{1,3}([.][0-9]{1,3})?|none)$" },
+    "error_count": { "type": "integer", "minimum": 0, "maximum": 1000 },
     "version": { "type": "string", "pattern": "^[0-9]{1,6}([.][0-9]{1,6}){0,3}$" },
     "token_count": { "type": "integer", "minimum": 1, "maximum": 50000000 }
   }
