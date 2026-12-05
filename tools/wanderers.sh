@@ -29,6 +29,8 @@
 #   measure <unit>                 the desk's own measurements for a unit (tools/measure.py), saved in
 #                                  the unit's folder; `answer` then tells the desk whether the answer's
 #                                  numbers are the helper's (helper-N) or the agent's own
+#   vet-template <unit>            a vet answer's skeleton to copy: tests null, the measurements filled in
+#                                  from `measure`, and the allowed verdict and evidence names
 #   beat <unit>                    renew the lease (about every 5 minutes of work)
 #   release <unit> <reason>        hand a unit back: out_of_time, cant_load_data, tool_error, data_looks_wrong,
 #                                  cant_decide_any_test, suspicious_content, too_long or other

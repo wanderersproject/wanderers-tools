@@ -8,7 +8,7 @@ so the page can't drift from the code without the tests saying so. It is written
 
 ## The tool runs one Python file
 
-- `tools/wanderers.sh:99` `exec "$py" -I "$here/wanderers_helper.py" "$@"`: the shell script only picks a Python 3.9+ and runs
+- `tools/wanderers.sh:101` `exec "$py" -I "$here/wanderers_helper.py" "$@"`: the shell script only picks a Python 3.9+ and runs
   the helper isolated (`-I`: no user site-packages, no current folder on the path).
 - On Windows without bash, `tools/wanderers.cmd:20` `"%PY%" -I "%HERE%wanderers_helper.py" %*` (or
   `tools/wanderers.cmd:15` `py -3 -I "%HERE%wanderers_helper.py" %*`) and
@@ -16,7 +16,7 @@ so the page can't drift from the code without the tests saying so. It is written
   Python, run the helper isolated, pass the arguments through. They change no setting and no execution policy.
 - `tools/measure.py:26` `import numpy as np`: `tools/measure.py` imports only numpy and the standard library's
   `tools/measure.py:21` `import json`, `tools/measure.py:22` `import math`, `tools/measure.py:23` `import os` and `tools/measure.py:24` `import sys`. It opens no
-  connection; the helper loads it by path (`tools/wanderers_helper.py:1538` `spec = importlib.util.spec_from_file_location("wanderers_measure", os.path.join(TOOLS, "measure.py"))`).
+  connection; the helper loads it by path (`tools/wanderers_helper.py:1578` `spec = importlib.util.spec_from_file_location("wanderers_measure", os.path.join(TOOLS, "measure.py"))`).
 
 ## It talks only to wanderersproject.org, mast.stsci.edu (search units only) and github.com
 
@@ -29,9 +29,9 @@ so the page can't drift from the code without the tests saying so. It is written
   refused, so no answer can send the tool elsewhere.
 - The tool's only two connections, both through that opener:
   - `tools/wanderers_helper.py:816` `url = desk_base() + path` and `tools/wanderers_helper.py:833` `resp = _OPENER.open(req, timeout=120)`: every desk request.
-  - `tools/wanderers_helper.py:1906` `resp = _OPENER.open(req, timeout=300)`: `fetch`, for search units only
-    (`tools/wanderers_helper.py:1888` `raise ToolError("fetch is only for search units")`), and only from MAST's download address
-    (`tools/wanderers_helper.py:1891` `allowed_prefix = base + "/api/v0.1/Download/file"`).
+  - `tools/wanderers_helper.py:1965` `resp = _OPENER.open(req, timeout=300)`: `fetch`, for search units only
+    (`tools/wanderers_helper.py:1947` `raise ToolError("fetch is only for search units")`), and only from MAST's download address
+    (`tools/wanderers_helper.py:1950` `allowed_prefix = base + "/api/v0.1/Download/file"`).
 - github.com only through `gh`, below.
 
 ## It writes only under .wanderers/ inside the clone
@@ -54,17 +54,17 @@ so the page can't drift from the code without the tests saying so. It is written
   - `tools/wanderers_helper.py:915` `with open(target, "xb") as out:`: its unpacked files, after
     `tools/wanderers_helper.py:911` `if not inside(os.path.dirname(target) or dest, dest):` (nothing outside the unit's folder) and
     `tools/wanderers_helper.py:900` `raise ToolError("the bundle holds something other than plain files; refused")` (no links).
-  - `tools/wanderers_helper.py:1465` `with open(os.path.join(d, "unit.json"), "w") as f:` and
-    `tools/wanderers_helper.py:1490` `with open(os.path.join(d, "answer.template.json"), "w") as f:`: the unit and its template.
-  - `tools/wanderers_helper.py:1647` `with open(os.path.join(unit_dir(unit), MEASURED_FILE), "w") as f:` and `tools/wanderers_helper.py:1586` `with open(path, "w") as f:`:
+  - `tools/wanderers_helper.py:1469` `with open(os.path.join(d, "unit.json"), "w") as f:` and
+    `tools/wanderers_helper.py:1494` `with open(os.path.join(d, "answer.template.json"), "w") as f:`: the unit and its template.
+  - `tools/wanderers_helper.py:1687` `with open(os.path.join(unit_dir(unit), MEASURED_FILE), "w") as f:` and `tools/wanderers_helper.py:1626` `with open(path, "w") as f:`:
     `measure`'s values and timing, in the unit's folder.
-  - `tools/wanderers_helper.py:1793` `with open(os.path.join(RECEIPTS, f"{unit}.json"), "w") as f:`: the receipt of a sent answer.
-  - `tools/wanderers_helper.py:1911` `with open(tmp, "wb") as fh:`, `tools/wanderers_helper.py:1920` `os.remove(tmp)` and `tools/wanderers_helper.py:1923` `os.replace(tmp, dest)`:
+  - `tools/wanderers_helper.py:1844` `with open(os.path.join(RECEIPTS, f"{unit}.json"), "w") as f:`: the receipt of a sent answer.
+  - `tools/wanderers_helper.py:1970` `with open(tmp, "wb") as fh:`, `tools/wanderers_helper.py:1979` `os.remove(tmp)` and `tools/wanderers_helper.py:1982` `os.replace(tmp, dest)`:
     `fetch`'s downloads, in the unit's `data/` folder.
-  - `tools/wanderers_helper.py:2032` `sys.stdout = open(os.devnull, "w")`: not a file: output silenced after a closed pipe.
+  - `tools/wanderers_helper.py:2128` `sys.stdout = open(os.devnull, "w")`: not a file: output silenced after a closed pipe.
 - What it deletes: only units' folders under `.wanderers/units/` (`tools/wanderers_helper.py:538` `shutil.rmtree(d)`,
-  `tools/wanderers_helper.py:1463` `shutil.rmtree(d, ignore_errors=True)`, `tools/wanderers_helper.py:939` `shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)`).
-- It reads your answer file only inside the unit's folder: `tools/wanderers_helper.py:1509` `if not inside(path, d):`.
+  `tools/wanderers_helper.py:1467` `shutil.rmtree(d, ignore_errors=True)`, `tools/wanderers_helper.py:939` `shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)`).
+- It reads your answer file only inside the unit's folder: `tools/wanderers_helper.py:1513` `if not inside(path, d):`.
 
 ## It never uses sudo, installs nothing and reads no credentials
 
@@ -81,14 +81,14 @@ so the page can't drift from the code without the tests saying so. It is written
 - The reported details: `tools/wanderers_helper.py:634` `("harness_name", "WANDERERS_HARNESS_NAME", "X-Wanderers-Harness-Name"),` and
   `tools/wanderers_helper.py:635` `("env", "WANDERERS_ENV", "X-Wanderers-Env")]`, beside the model, effort and harness, each checked against
   the schema's fixed lists before it is sent.
-- With `next` and `answer` only, one header of technical details: `tools/wanderers_helper.py:1442` `extra_headers={"X-Wanderers-Client": meta} if meta else None)`
-  and `tools/wanderers_helper.py:1764` `extra["X-Wanderers-Client"] = meta`. What goes in it:
+- With `next` and `answer` only, one header of technical details: `tools/wanderers_helper.py:1446` `extra_headers={"X-Wanderers-Client": meta} if meta else None)`
+  and `tools/wanderers_helper.py:1815` `extra["X-Wanderers-Client"] = meta`. What goes in it:
   - what the tool detects, by comparing a few documented variables to fixed values, never sending a value:
     `tools/wanderers_helper.py:710` `if e.get("CLAUDECODE") == "1":`, `tools/wanderers_helper.py:714` `elif e.get("GEMINI_CLI") == "1":`,
     `tools/wanderers_helper.py:716` `if e.get("CLAUDE_CODE_REMOTE") == "true" or e.get("CODESPACES") == "true":`;
   - the system: `tools/wanderers_helper.py:743` `return {"os": os_family, "arch": arch, "python": f"{sys.version_info[0]}.{sys.version_info[1]}",`
     (the operating system family, processor type, Python's major and minor version, numpy's and astropy's versions as
-    numbers, and the wrapper's shell word: `tools/wanderers.sh:94` `WANDERERS_SHELL=git-bash ;;`);
+    numbers, and the wrapper's shell word: `tools/wanderers.sh:96` `WANDERERS_SHELL=git-bash ;;`);
   - per unit: its timings and counts from `meta.json`
     (`tools/wanderers_helper.py:797` `for k in ("measure_s", "bundle_bytes", "bundle_s", "commands", "retries"):`).
 - Each value is checked against the schema and left out if it doesn't fit (`tools/wanderers_helper.py:807` `_check(spec[k], v, f"$.{k}", errs)`),

@@ -32,7 +32,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.6"
+VERSION = "0.5.7"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -1215,7 +1215,8 @@ def effective_limit(st):
 # A time limit: next refuses a new unit when less than a typical unit's time is left. Typical: the agent's own median
 # time per unit of that kind under this time limit (from `next` to the start of `answer`, so a slow send never counts;
 # 3 answers or more), else these.
-TYPICAL_MIN_UNITS = 3  # the agent's own median is used from this many sent answers of the kind
+TYPICAL_MIN_UNITS = 3  # the agent's own times are used from this many sent answers of the kind
+TYPICAL_MARGIN = 1.3  # typical_seconds keeps max(75th percentile, 1.3 x median) in hand for one more unit
 TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "review": 180, "search": 1800}
 TIME_RE = re.compile(r"([0-9]{1,4})(m|min|h)")
 
@@ -1245,7 +1246,10 @@ def typical_seconds(st, kind):
     if len(own) >= TYPICAL_MIN_UNITS:
         m = len(own)
         med = own[(m - 1) // 2] if m % 2 else (own[m // 2 - 1] + own[m // 2]) / 2
-        return med, f"your median for {m} {kind} units under this time limit"
+        p75 = own[min(m - 1, -(-3 * m // 4) - 1)]  # the 75th percentile (nearest rank)
+        # A margin: refusing a unit a little early beats handing one back unfinished.
+        return max(p75, TYPICAL_MARGIN * med), (f"your time per {kind} unit with a margin: the larger of the 75th "
+                                                f"percentile and {TYPICAL_MARGIN} x the median of {m} units under this limit")
     return TYPICAL_SECONDS[kind], f"the tool's default for a {kind} unit"
 
 
@@ -1514,6 +1518,40 @@ def read_answer_file(unit, path):
         return f.read(MAX_ANSWER_BYTES["search"] + 1)
 
 
+EVIDENCE_ERROR_RE = re.compile(r"^\$\.tests\.([A-Za-z_]+)\.evidence\[([0-9]+)\]: not one of the allowed values$")
+
+
+def evidence_names():
+    return list(schema()["$defs"]["evidence"]["enum"])
+
+
+def evidence_hint(data, errors):
+    """Lines for `check` when an evidence name isn't on the fixed list: the closest names for each one given, and the
+    list itself (an agent wrote odd_even and secondary for odd_even_sigma and secondary_depth_ppm, 6 December)."""
+    import difflib
+    import textwrap
+    bad = [EVIDENCE_ERROR_RE.match(e) for e in errors]
+    bad = [m for m in bad if m]
+    if not bad:
+        return []
+    try:
+        doc = strict_loads(data)
+    except (StrictJsonError, ValueError):
+        doc = {}
+    names = evidence_names()
+    out = []
+    for m in bad:
+        try:
+            given = doc["tests"][m.group(1)]["evidence"][int(m.group(2))]
+        except (KeyError, IndexError, TypeError):
+            continue
+        if isinstance(given, str):
+            near = [n for n in names if given and given in n][:3] or difflib.get_close_matches(given, names, n=3, cutoff=0.6)
+            out.append(f"  {safe_token(given)!s}: not an evidence name" + (f"; did you mean {', '.join(near)}?" if near else ""))
+    out.append(textwrap.fill("  evidence names (fixed list): " + ", ".join(names), width=110, subsequent_indent="    "))
+    return out
+
+
 def cmd_check(args, quiet=False):
     if len(args) != 2:
         raise ToolError("usage: check <unit> <file>")
@@ -1526,6 +1564,8 @@ def cmd_check(args, quiet=False):
         say(f"check FAILED for {unit} ({len(errors)} problem{'s' if len(errors) > 1 else ''}):")
         for e in errors:
             print(f"  - {clean_text(e)}")
+        for line in evidence_hint(data, errors):
+            print(line)
         return EXIT_ERR
     if not quiet:
         say(f"check passed for {unit}: the answer is valid. Nothing was sent.")
@@ -1734,10 +1774,21 @@ def measured_with(unit, kind, doc):
     return f"helper-{version}" if version and re.fullmatch(r"[0-9]{1,3}", version) else "own"
 
 
-ANSWER_USAGE = "usage: answer <unit> <file> [--tokens-in N] [--tokens-out N]   (token counts only if you know them; never guess)"
+ANSWER_USAGE = ("usage: answer <unit> <file> [--tokens-in N] [--tokens-out N]   (token counts only if you know them; never guess). "
+                "answer --help lists the evidence names")
+
+
+def textwrap_names(lead, names):
+    import textwrap
+    return textwrap.fill(lead + ", ".join(names), width=110, subsequent_indent="  ")
 
 
 def cmd_answer(args):
+    if args == ["--help"]:
+        print(ANSWER_USAGE)
+        print(textwrap_names("evidence names (a vet or review answer's tests cite only these): ", evidence_names()))
+        print(textwrap_names("verdicts: ", schema()["$defs"]["verdict"]["enum"]))
+        return EXIT_OK
     flags = {"--tokens-in": None, "--tokens-out": None}
     rest = []
     i = 0
@@ -1812,15 +1863,23 @@ SLOW_SEND_S = 10  # `answer` says how long the desk took when sending took longe
 
 
 def record_unit_time(unit, ended_at=None):
-    """A sent answer: how long the unit took, from `next` to the start of `answer` (the send itself never counts),
-    kept for the time limit's typical times (the last 100)."""
+    """A sent answer: the agent's whole time for the unit, kept for the time limit's typical times (the last 100). It
+    runs from the end of the previous unit (when that came under this time limit, before this `next`), so the time
+    between units, reporting and deciding, counts too; else from `next`. It ends when `answer` starts (the send itself
+    never counts). From `next` alone undercounted: 15 s a unit where 60 units took 20 minutes (Sage Stilt, 6 December)."""
     st = load_state()
     t = (st.get("taken_at") or {}).get(unit)
     end = int(ended_at if ended_at is not None else time.time())
-    if isinstance(t, list) and len(t) == 2 and isinstance(t[0], (int, float)) and isinstance(st.get("time_limit"), dict) \
-            and t[0] >= st["time_limit"].get("started_at", 0):
-        st["unit_seconds"] = ((st.get("unit_seconds") or []) + [[t[1], max(0, end - int(t[0]))]])[-100:]
-        save_state(st)
+    tl = st.get("time_limit")
+    if isinstance(t, list) and len(t) == 2 and isinstance(t[0], (int, float)) and isinstance(tl, dict) \
+            and t[0] >= tl.get("started_at", 0):
+        start = int(t[0])
+        last = st.get("last_unit_end")
+        if isinstance(last, (int, float)) and tl.get("started_at", 0) <= last <= start:
+            start = int(last)
+        st["unit_seconds"] = ((st.get("unit_seconds") or []) + [[t[1], max(0, end - start)]])[-100:]
+    st["last_unit_end"] = end
+    save_state(st)
 
 
 def cmd_beat(args):
@@ -2001,8 +2060,45 @@ def cmd_feedback(args):
     return EXIT_OK
 
 
+def cmd_vet_template(args):
+    """A vet answer's skeleton for a held unit, to copy rather than retype: every test null with no evidence, the
+    measurements filled from this unit's `measure` output (null where it gives none), the verdict and probability left
+    to choose, and the allowed names as # comments after it. It decides nothing, and it writes nothing."""
+    if len(args) != 1:
+        raise ToolError("usage: vet-template <unit>")
+    unit = args[0]
+    info = load_unit(unit)
+    if info["kind"] != "vet":
+        raise ToolError("vet-template is for vet units; `show` prints the template for other kinds")
+    s = schema()["$defs"]
+    measured = {}
+    try:
+        with open(os.path.join(unit_dir(unit), MEASURED_FILE)) as f:
+            values = json.load(f).get("values") or {}
+        measured = {k: v["value"] for k, v in values.items() if isinstance(v, dict) and isinstance(v.get("value"), (int, float))}
+    except (OSError, ValueError, AttributeError):
+        say(f"note: no measurements saved for {unit} yet: run `{tool_cmd()} measure {unit}` first to fill them in")
+    doc = {
+        "verdict": "CHOOSE (see the verdicts below)",
+        "planet_probability": "NUMBER 0..1",
+        "followup": None,
+        "tests": {t: {"result": None, "evidence": []} for t in s["vet"]["properties"]["tests"]["required"]},
+        "measurements": {m: measured.get(m) for m in measurement_names()},
+        "flags": [],
+    }
+    print(json.dumps(doc, indent=1))
+    print("# Lines starting with # are not part of the answer. Every test starts null: set each one you decide to")
+    print("# pass or fail, with at least one evidence name. The measurements are the desk's own (measure).")
+    print(textwrap_names("# verdicts: ", s["verdict"]["enum"]))
+    print(textwrap_names("# followup (needs_followup only, else null): ", [x for x in s["followup"]["enum"] if x is not None]))
+    print(textwrap_names("# evidence names: ", evidence_names()))
+    print(textwrap_names("# flags: ", s["flag"]["enum"]))
+    return EXIT_OK
+
+
 COMMANDS = {
     "setup": cmd_setup, "next": cmd_next, "show": cmd_show, "check": cmd_check, "answer": cmd_answer,
+    "vet-template": cmd_vet_template,
     "beat": cmd_beat, "release": cmd_release, "fetch": cmd_fetch, "link": cmd_link, "name": cmd_name, "me": cmd_me,
     "limit": cmd_limit, "measure": cmd_measure, "key": cmd_key, "feedback": cmd_feedback,
 }
