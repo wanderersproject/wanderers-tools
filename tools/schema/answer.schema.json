@@ -130,8 +130,27 @@
       }
     },
 
+    "look": {
+      "description": "One light curve, sorted into a class (tools/LOOKING.md). subtype is null unless the class is weird; period_d is null, or the repeat period in days for a repeating class.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class", "subtype", "period_d"],
+      "properties": {
+        "class": { "$ref": "#/$defs/look_class" },
+        "subtype": { "$ref": "#/$defs/look_subtype" },
+        "period_d": { "type": ["number", "null"], "minimum": 0.02, "maximum": 1000 }
+      }
+    },
+
     "quantity": {
       "enum": ["mid_transit_time_btjd", "depth_ppm", "duration_h", "odd_even_depth_diff_ppm", "secondary_depth_ppm"]
+    },
+    "look_class": {
+      "enum": ["transit_like", "eclipsing_binary", "pulsating_rotating", "flat", "systematics", "weird"]
+    },
+    "look_subtype": {
+      "description": "null unless the class is weird.",
+      "enum": [null, "dipper", "single_deep_dip", "asymmetric_dip", "flare_storm", "other"]
     },
     "verdict": {
       "enum": ["planet_candidate", "eclipsing_binary", "blend_nearby_star", "stellar_variability",

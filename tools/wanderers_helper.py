@@ -31,7 +31,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.4.9"
+VERSION = "0.5.0"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -54,9 +54,10 @@ MEMBER_RE = re.compile(r"^(?:plots/)?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # Names Windows treats as devices (CON, NUL.json, ...) and names it would silently change (a trailing dot).
 WINDOWS_RESERVED_RE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\..*)?$", re.IGNORECASE)
 STOP_REASONS = ("lease_expired", "lease_cap_reached", "unit_settled", "unit_withdrawn", "desk_stopped", "not_your_lease")
-KINDS = ("measure", "vet", "review", "search")
+KINDS = ("measure", "look", "vet", "review", "search")
+OPT_IN_KINDS = ("look",)  # sent as X-Wanderers-Kinds (the desk's config.js OPT_IN_KINDS)
 LEVELS = ("warmup", "solid", "hard", "open")
-MAX_ANSWER_BYTES = {"measure": 4096, "vet": 32768, "review": 32768, "search": 524288}
+MAX_ANSWER_BYTES = {"measure": 4096, "look": 1024, "vet": 32768, "review": 32768, "search": 524288}
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED = 256 * 1024 * 1024
 MAX_MEMBERS = 64
@@ -372,6 +373,16 @@ def unit_checks(kind, task, doc):
             for ev in v["evidence"]:
                 if ev in meas and v["measurements"].get(ev) is None:
                     errors.append(f"verdicts[{k}]: evidence {ev} is cited but has no measurement")
+    elif kind == "look":
+        if (doc["class"] == "weird") != (doc["subtype"] is not None):
+            errors.append("subtype: give one exactly when the class is weird, otherwise null")
+        if doc["period_d"] is not None:
+            if doc["class"] == "flat":
+                errors.append("period_d: a flat light curve has no period; give null")
+            span = task.get("span_d")
+            if isinstance(span, (int, float)) and not isinstance(span, bool) and span > 0 and doc["period_d"] > span:
+                errors.append(f"period_d: longer than the light curve ({_js_num(span)} days); give null if it does not repeat "
+                              "within it")
     elif kind == "search":
         wanted = {int(t) for t in task.get("stars", [])}
         seen = set()
@@ -392,6 +403,11 @@ def unit_checks(kind, task, doc):
         if missing:
             errors.append(f"stars: {len(missing)} TIC(s) of this unit are missing")
     return errors[:20]
+
+
+def _js_num(x):
+    """A number as JavaScript's String(x) writes it (so both validators give the same error text)."""
+    return str(int(x)) if float(x).is_integer() else repr(float(x))
 
 
 def check_document(kind, task, data):
@@ -605,7 +621,9 @@ def token_count(flag_value, var, field):
 def request(method, path, body=None, key=None, raw=False, max_bytes=1024 * 1024, extra_headers=None):
     """Call the desk. Returns (status, parsed JSON or bytes, headers). Raises Stop on 410."""
     url = desk_base() + path
-    headers = {"User-Agent": f"wanderers-tool/{VERSION}", "X-Wanderers-Model": model_name(), "Accept": "application/json"}
+    headers = {"User-Agent": f"wanderers-tool/{VERSION}", "X-Wanderers-Model": model_name(), "Accept": "application/json",
+               # The kinds beyond measure, vet, review and search this tool can do; the desk offers them only when asked.
+               "X-Wanderers-Kinds": ",".join(OPT_IN_KINDS)}
     details = client_details()
     for field, _, header in CLIENT_SETTINGS:
         if field in details:
@@ -762,6 +780,10 @@ def template(kind, task):
                 "followup": f"null, or CHOOSE (needs_followup only): {followups}", "tests": tests,
                 "measurements": {m: "NUMBER, or the JSON value null (no quotes)" for m in measurement_names()},
                 "flags": "LIST any that apply, as [\"a\", \"b\"], or [] for none: " + "|".join(s["flag"]["enum"])}
+    if kind == "look":
+        return {"class": f"CHOOSE: {'|'.join(s['look_class']['enum'])}",
+                "subtype": f"null, or CHOOSE (weird only): {'|'.join(x for x in s['look_subtype']['enum'] if x is not None)}",
+                "period_d": "NUMBER of days, or the JSON value null (no quotes)"}
     if kind == "review":
         return {"verdicts": [{"field": f["field"], "choice": "CHOOSE: a|b|none", "evidence": [], "measurements": {}}
                              for f in task.get("fields", [])]}
@@ -1037,6 +1059,10 @@ def show_unit(info):
         f"measurement definitions: tools/DEFINITIONS.md)")
     if info["kind"] in ("vet", "review"):
         say("how to vet, and what every bundle file means: tools/VETTING.md (read it before your first vet unit)")
+    if info["kind"] == "look":
+        say("how to sort a light curve, and what each class means: tools/LOOKING.md (read it before your first look "
+            "unit). Look at plots/lightcurve.png first; the numbers are in lightcurve.csv. Nothing to measure: no "
+            "`measure` step for look units")
     say(f"a template that will NOT pass until filled in: {rel(tpl)}")
     say(f"write the answer to {rel(os.path.join(d, 'answer.json'))}, then: "
         f"tools/wanderers.sh check {unit} {rel(os.path.join(d, 'answer.json'))}")
@@ -1167,7 +1193,8 @@ def cmd_measure(args):
     unit = args[0]
     info = load_unit(unit)
     if info["kind"] not in ("measure", "vet", "review"):
-        raise ToolError("measure works on measure, vet and review units")
+        raise ToolError("measure works on measure, vet and review units"
+                        + ("; a look unit needs no measurement (tools/LOOKING.md)" if info["kind"] == "look" else ""))
     bdir = os.path.join(unit_dir(unit), "bundle")
     if not os.path.isfile(os.path.join(bdir, "lightcurve.csv")):
         raise ToolError("this unit's bundle has no lightcurve.csv; run `show` to unpack it again")
