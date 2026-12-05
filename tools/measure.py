@@ -464,6 +464,7 @@ def compute(folder, single=None, near_btjd=None, quantity=None):
 
 TIMING = {"WINDOW_D": 3, "WINDOW_P": 0.1, "HALF_IN": 0.5, "OUT_LO": 0.75, "OUT_HI": 2.5, "BINS_IN": 10, "BINS_WIN": 40,
           "MAX_LISTED": 400, "OUTLIER_X": 4, "OUTLIER_SNR": 5, "SEG_SNR": 5, "SEG_GAIN": 3,
+          "PRED_MAX": 2, "SEG_PRED_MAX": 3,
           "SEG_MIN": 2}
 
 
@@ -488,8 +489,6 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
     order = np.argsort(t_all, kind="stable")
     t = t_all[order]
     g = f_all[order] - 1
-    S = np.concatenate([[0.0], np.cumsum(g)])
-    Q = np.concatenate([[0.0], np.cumsum(g * g)])
     if not len(t) or not dur > 0 or not math.isfinite(t0):
         return {"window_h": None, "step_h": None, "transits": [], "segments": [], "listed_all": True}
     W = max(T["WINDOW_D"] * dur, T["WINDOW_P"] * P) if P else T["WINDOW_D"] * dur
@@ -498,32 +497,54 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
     ks = np.arange(-K, K + 1, dtype=float)
     offs = (ks * dur) / 10
 
-    def box(c):
-        """Box dips at the centres in array c -> (depth, variance, snr) arrays, NaN where there are too few points."""
+    def box(c, c0):
+        """Box dips at the centres in array c -> (depth, variance, snr) arrays, NaN where there are too few points.
+
+        The baseline is a least-squares line through the baseline cadences (0.75 to 2.5 D either side), taken at the
+        in-transit cadences' mean time, so a trend across the window (untreated QLP and FFI flux drifts by percents a
+        day) doesn't read as a dip. Sums over the transit window, times from c0 (the predicted time), kept well
+        conditioned (desk/src/recompute.js timingOf, line by line)."""
+        lo = np.searchsorted(t, c0 - W - T["OUT_HI"] * dur, "left")
+        hi = np.searchsorted(t, c0 + W + T["OUT_HI"] * dur, "right")
+        x = t[lo:hi] - c0
+        y = g[lo:hi]
+        P1 = np.concatenate([[0.0], np.cumsum(np.ones(len(x)))])
+        PX = np.concatenate([[0.0], np.cumsum(x)])
+        PXX = np.concatenate([[0.0], np.cumsum(x * x)])
+        PY = np.concatenate([[0.0], np.cumsum(y)])
+        PXY = np.concatenate([[0.0], np.cumsum(x * y)])
+        PYY = np.concatenate([[0.0], np.cumsum(y * y)])
+        cx = c - c0
         h = T["HALF_IN"] * dur
-        i0 = np.searchsorted(t, c - h, "right")
-        i1 = np.searchsorted(t, c + h, "left")
-        a0 = np.searchsorted(t, c - T["OUT_HI"] * dur, "right")
-        a1 = np.searchsorted(t, c - T["OUT_LO"] * dur, "left")
-        b0 = np.searchsorted(t, c + T["OUT_LO"] * dur, "right")
-        b1 = np.searchsorted(t, c + T["OUT_HI"] * dur, "left")
-        ni = (i1 - i0).astype(float)
-        no = ((a1 - a0) + (b1 - b0)).astype(float)
+        i0 = np.searchsorted(x, cx - h, "right")
+        i1 = np.searchsorted(x, cx + h, "left")
+        a0 = np.searchsorted(x, cx - T["OUT_HI"] * dur, "right")
+        a1 = np.searchsorted(x, cx - T["OUT_LO"] * dur, "left")
+        b0 = np.searchsorted(x, cx + T["OUT_LO"] * dur, "right")
+        b1 = np.searchsorted(x, cx + T["OUT_HI"] * dur, "left")
+        rng = lambda A, u, v: A[v] - A[u]  # noqa: E731
+        out2 = lambda A: rng(A, a0, a1) + rng(A, b0, b1)  # noqa: E731
+        ni, sxi, syi, syyi = rng(P1, i0, i1), rng(PX, i0, i1), rng(PY, i0, i1), rng(PYY, i0, i1)
+        no, sx, sxx, sy, sxy, syy = out2(P1), out2(PX), out2(PXX), out2(PY), out2(PXY), out2(PYY)
         ok = (ni >= 3) & (no >= 6)
         ni_s = np.where(ok, ni, 3.0)
         no_s = np.where(ok, no, 6.0)
-        si = S[i1] - S[i0]
-        qi = Q[i1] - Q[i0]
-        so = (S[a1] - S[a0]) + (S[b1] - S[b0])
-        qo = (Q[a1] - Q[a0]) + (Q[b1] - Q[b0])
-        mi = si / ni_s
-        mo = so / no_s
-        vi = np.maximum((qi - ni_s * mi * mi) / (ni_s - 1), 0.0)
-        vo = np.maximum((qo - no_s * mo * mo) / (no_s - 1), 0.0)
-        v = vi / ni_s + vo / no_s
+        xo = sx / no_s
+        sxx_c = sxx - no_s * xo * xo
+        ok &= sxx_c > 0
+        sxx_s = np.where(ok, sxx_c, 1.0)
+        slope = (sxy - no_s * xo * (sy / no_s)) / sxx_s
+        icpt = sy / no_s - slope * xo
+        xi = sxi / ni_s
+        mi = syi / ni_s
+        base = icpt + slope * xi
+        rss = np.maximum(syy - icpt * sy - slope * sxy, 0.0)
+        vo = rss / (no_s - 2)
+        vi = np.maximum((syyi - ni_s * mi * mi) / (ni_s - 1), 0.0)
+        v = vi / ni_s + vo * (1 / no_s + (xi - xo) ** 2 / sxx_s)
         ok &= v > 0
-        depth = np.where(ok, mo - mi, np.nan)
-        snr = np.where(ok, (mo - mi) / np.sqrt(np.where(ok, v, 1.0)), np.nan)
+        depth = np.where(ok, base - mi, np.nan)
+        snr = np.where(ok, (base - mi) / np.sqrt(np.where(ok, v, 1.0)), np.nan)
         return depth, np.where(ok, v, np.nan), snr
 
     def seg_of(c):
@@ -553,8 +574,8 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
         if len(out["transits"]) >= T["MAX_LISTED"]:
             out["listed_all"] = False
             break
-        pd, _, ps = box(np.array([c]))
-        depth, var, snr = box(c + offs)
+        pd, _, ps = box(np.array([c]), c)
+        depth, var, snr = box(c + offs, c)
         scans.append((depth, var))
         top = None
         if np.any(np.isfinite(snr)):
@@ -564,6 +585,7 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
         coverage = share(c - T["HALF_IN"] * dur, dur, T["BINS_IN"])
         ratio = top["depth"] / depth_ref if (depth_ref is not None and depth_ref > 0 and top) else None
         shifted = bool(top and coverage >= 0.5 and abs(top["o"]) >= dur and abs(top["k"]) < K and top["snr"] >= 3
+                       and (pred["snr"] if pred else 0) < T["PRED_MAX"]
                        and top["snr"] >= (pred["snr"] if pred else 0) + 2 and (ratio is None or 0.5 <= ratio <= 2))
         out["transits"].append({
             "n": n,
@@ -621,6 +643,7 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
             "depth_pred_ppm": at0["depth"] * 1e6 if at0 else None,
             "snr_pred": at0["snr"] if at0 else None,
             "shifted": bool(best and len(idx) >= T["SEG_MIN"] and abs(o) >= dur and abs(best["k"]) < K and best["snr"] >= T["SEG_SNR"]
+                            and (at0["snr"] if at0 else 0) < T["SEG_PRED_MAX"]
                             and best["snr"] >= (at0["snr"] if at0 else 0) + T["SEG_GAIN"]
                             and (ratio is None or 0.5 <= ratio <= 2)),
         })

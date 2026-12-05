@@ -116,9 +116,14 @@ answer field holds these numbers and the desk checks none of them. For each pred
   `window_coverage`: the same over 40 bins across the window.
 - `depth_pred_ppm`, `snr_pred`: the box dip at the predicted time.
 - `dip_offset_h`, `dip_depth_ppm`, `dip_snr`: the strongest box dip in the window, centres every D/10 (box: in transit
-  |t − c| < D/2, baseline 0.75 D < |t − c| < 2.5 D, at least 3 and 6 points; strongest = highest depth/error).
-- `shifted`: the transit is at least half covered, yet its strongest dip is at least D away (not at the window's
-  edge), at 3σ or more, 2σ or more above the dip at the predicted time, and 0.5 to 2 times the candidate's depth.
+  |t − c| < D/2, baseline 0.75 D < |t − c| < 2.5 D, at least 3 and 6 points; strongest = highest depth/error). The
+  baseline is a least-squares straight line through the baseline cadences, taken at the in-transit cadences' mean
+  time, so a trend across the window (untreated QLP and FFI flux can drift by percents a day) doesn't read as a dip;
+  its error includes the line's.
+- `shifted`: the transit is at least half covered and missing at the predicted time (that dip under 2σ), yet its
+  strongest dip is at least D away (not at the window's edge), at 3σ or more, 2σ or more above the dip at the
+  predicted time, and 0.5 to 2 times the candidate's depth. (A dip elsewhere beside a transit that is there is a
+  systematic or another event, not a drift.)
 
 The summary gives the largest group of shifted transits whose offsets lie within D of each other. Two or more,
 making up at least half of the shifted ones, mean the ephemeris may have drifted: see VETTING.md, "When the
@@ -127,8 +132,9 @@ transits don't line up". Noise alone makes a scattered shifted transit now and t
 **Per segment** (the light curve's `segment`: a sector, or part of one), `segments`: the segment's covered transits
 stacked at each offset (the inverse-variance mean of their box dips), with the offset where the stack is strongest
 (`offset_h`, `depth_ppm`, `snr`) and the stack at the predicted times (`snr_pred`). A segment with 2 or more covered
-transits is `shifted` when that offset is at least D away (not at the window's edge), at 5σ or more, 3σ or more above
-the stack at the predicted times, and 0.5 to 2 times the candidate's depth. Stacking finds a drift that single
+transits is `shifted` when the stack at the predicted times is under 3σ and its best offset is at least D away (not at
+the window's edge), at 5σ or more, 3σ or more above the stack at the predicted times, and 0.5 to 2 times the
+candidate's depth. Stacking finds a drift that single
 transits of a shallow signal can't show. `misaligned_share` is the share of covered transits in shifted segments: the
 desk's folded numbers (`depth_ppm`, `duration_h`, `duration_vs_density_ratio`, `odd_even_sigma`,
 `secondary_depth_ppm`) fold those transits at the predicted times, so with a shifted segment they are biased (the

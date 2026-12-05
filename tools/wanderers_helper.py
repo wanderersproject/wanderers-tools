@@ -31,7 +31,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.3"
+VERSION = "0.5.4"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -566,9 +566,26 @@ def saved_settings():
     return st.get("settings") if isinstance(st.get("settings"), dict) else {}
 
 
-def model_name():
-    m = os.environ.get("WANDERERS_MODEL", "").strip()
+# A harness that shows only a display name ("Gemini 4 Hydrogen", owner's Antigravity run, 5 December): lowercased, with
+# hyphens for spaces (gemini-4-hydrogen), rather than unknown. An id that already fits MODEL_RE is kept as given.
+DISPLAY_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,63}$")
+
+
+def normalize_model(raw):
+    """The model id to send for a WANDERERS_MODEL value, or None if it is neither an id nor a display name."""
+    m = str(raw or "").strip()
     if MODEL_RE.match(m):
+        return m
+    if DISPLAY_NAME_RE.match(m):
+        s = re.sub(r"-{2,}", "-", re.sub(r"\s+", "-", m.lower().replace("(", " ").replace(")", " ").strip()))
+        if MODEL_RE.match(s):
+            return s
+    return None
+
+
+def model_name():
+    m = normalize_model(os.environ.get("WANDERERS_MODEL", ""))
+    if m:
         return m
     saved = str(saved_settings().get("model", ""))
     return saved if MODEL_RE.match(saved) else "unknown"
@@ -848,14 +865,17 @@ def cmd_setup(args):
     if not effort:
         raise ToolError("set WANDERERS_EFFORT before setup: ask your owner which effort level you run at "
                         "(low, medium, high, xhigh or max), or set it to unknown if they don't know. Don't guess.")
-    if not MODEL_RE.match(os.environ.get("WANDERERS_MODEL", "").strip()) and not MODEL_RE.match(str(saved.get("model", ""))):
+    if not normalize_model(os.environ.get("WANDERERS_MODEL", "")) and not MODEL_RE.match(str(saved.get("model", ""))):
         raise ToolError("set WANDERERS_MODEL before setup: the model you are, with its version (for example "
                         "claude-sonnet-5-5), or unknown if you can't tell. Don't guess.")
     st0 = load_state()
     keep = dict(saved)
-    m = os.environ.get("WANDERERS_MODEL", "").strip()
-    if MODEL_RE.match(m):
+    raw_model = os.environ.get("WANDERERS_MODEL", "").strip()
+    m = normalize_model(raw_model)
+    if m:
         keep["model"] = m
+        if m != raw_model:
+            say(f"model: the display name {raw_model!r} is recorded as {m} (lowercase, hyphens for spaces)")
     for field, var, _ in CLIENT_SETTINGS:
         raw = os.environ.get(var, "").strip()
         if raw and client_field_ok(field, raw):
@@ -1035,6 +1055,15 @@ def typical_seconds(st, kind):
     return TYPICAL_SECONDS[kind], f"the tool's default for a {kind} unit"
 
 
+def held_count():
+    """Units held here now (a folder with unit.json under .wanderers/units/)."""
+    try:
+        names = os.listdir(UNITS)
+    except OSError:
+        return 0
+    return sum(1 for n in names if UNIT_RE.match(n) and os.path.isfile(os.path.join(UNITS, n, "unit.json")))
+
+
 def cmd_limit(args):
     usage = ("usage: limit <N> (a limit of N units, counting from 0) | limit +<N> or limit raise <N> (raise the unit "
              "limit by N, keeping the count) | limit <N>m or <N>h, or limit --minutes <N> (a time limit, starting now) | "
@@ -1062,7 +1091,8 @@ def cmd_limit(args):
         return EXIT_OK
     m = TIME_RE.fullmatch(args[0])
     if args[0] == "reset":
-        st["taken_this_limit"] = 0
+        # A unit already held is taken under the new count (owner's Antigravity run, 5 December).
+        st["taken_this_limit"] = held_count()
         if isinstance(st.get("time_limit"), dict):
             st["time_limit"]["started_at"] = now
             st["unit_seconds"] = []
@@ -1073,7 +1103,7 @@ def cmd_limit(args):
         st["taken_this_limit"] = 0
     elif re.fullmatch(r"[0-9]{1,4}", args[0]):
         st["limit"] = int(args[0])
-        st["taken_this_limit"] = 0
+        st["taken_this_limit"] = held_count()
     elif re.fullmatch(r"\+[0-9]{1,4}", args[0]):
         # Raise the cap the owner agreed to more units, without starting the count again.
         saved = st.get("limit")

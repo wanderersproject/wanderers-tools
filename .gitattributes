@@ -1,1 +1,42 @@
-* text=auto eol=lf
+site/prereg/* -text
+docs/tests/tess-test-3/ledger1/* -text
+docs/tests/tess-test-4/* -text
+engine/vetting/INSTRUCTIONS_v4.md -text
+engine/pipeline/desk_v4.py -text
+engine/pipeline/select_build_v4.py -text
+engine/pipeline/score_v4.py -text
+engine/pipeline/gpt_score_v4.py -text
+engine/pipeline/score_triceratops_v4.py -text
+engine/pipeline/fable_score_v4.py -text
+engine/pipeline/tiebreak_v4.py -text
+engine/pipeline/contrast_fetch_v4.py -text
+engine/pipeline/contrast_parse_v4.py -text
+engine/pipeline/run_triceratops_cc_v4.py -text
+engine/pipeline/score_triceratops_cc_v4.py -text
+engine/pipeline/tiebreak_t5_v4.py -text
+engine/pipeline/ledger1_fable_verdicts_v3.py -text
+docs/tests/tess-test-5/* -text
+engine/vetting/INSTRUCTIONS_v5.md -text
+engine/vetting/TEST5_PROMPTS.md -text
+engine/pipeline/build_v2.py -text
+engine/pipeline/build_v3.py -text
+engine/pipeline/gaia_binarity.py -text
+engine/pipeline/select_build_v5.py -text
+engine/pipeline/probe_t5.py -text
+engine/pipeline/desk_v5.py -text
+engine/pipeline/batch_order_v5.py -text
+engine/pipeline/score_v5.py -text
+engine/pipeline/audit_tools_v5.py -text
+docs/research/BUILD_V3_VALIDATION.md -text
+docs/plans/test5_excluded_tois.csv -text
+engine/vetting/wanderers-vetter.md -text
+engine/pipeline/render_prompts_v5.py -text
+engine/pipeline/prepare_arms_v5.py -text
+engine/pipeline/gpt_setup_v5.py -text
+engine/pipeline/check_gaia_v5.py -text
+engine/pipeline/watch_build_v5.py -text
+engine/pipeline/recheck_images_v5.py -text
+engine/pipeline/vetter_named_v5.py -text
+engine/pipeline/extras_v5.py -text
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

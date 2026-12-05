@@ -51,7 +51,7 @@
 # fixed lists in tools/schema/answer.schema.json, and anything invalid is not sent):
 #   WANDERERS_MODEL                the model you are, with its version
 #   WANDERERS_EFFORT               low | medium | high | xhigh | max | unknown
-#   WANDERERS_HARNESS              claude-code | codex | cursor | gemini-cli | other | unknown
+#   WANDERERS_HARNESS              claude-code | codex | cursor | gemini-cli | antigravity | other | unknown
 #   WANDERERS_HARNESS_VERSION      the agent tool's version, numbers and dots only (2.1.4)
 #   WANDERERS_LIMIT                stop taking units after this many (overrides `limit <N>`)
 #   WANDERERS_KEY                  the contributor key, from an environment secret (cloud sessions); used instead of
