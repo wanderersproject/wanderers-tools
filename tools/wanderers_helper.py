@@ -32,7 +32,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.5"
+VERSION = "0.5.6"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -358,6 +358,9 @@ def unit_checks(kind, task, doc):
     if kind == "measure":
         if doc["quantity"] != task.get("quantity"):
             errors.append(f"quantity must be {task.get('quantity')}")
+        # A null uncertainty only where measure gives none (schema 3: odd_even_sigma, ls_peak_*).
+        if doc["uncertainty"] is None and doc["quantity"] not in schema()["$defs"]["quantity_without_uncertainty"]["enum"]:
+            errors.append(f"uncertainty: a number for {doc['quantity']}")
     elif kind == "vet":
         for name, test in doc["tests"].items():
             if test["result"] is not None and not test["evidence"]:
@@ -605,6 +608,13 @@ def normalize_model(raw):
         if MODEL_RE.match(s):
             return s
     return None
+
+
+def recorded_model_line():
+    """One short line: the model the desk records this work under, and how to change it after a switch. The model is
+    saved at setup, so after the owner switches models mid-chat, answers would stay labelled as the old one."""
+    return (f"recorded as {model_name()}; if your owner switched your model, set WANDERERS_MODEL and run "
+            f"`{tool_cmd()} setup` again (same key)")
 
 
 def model_name():
@@ -959,7 +969,9 @@ def template(kind, task):
     """A skeleton answer that does NOT validate until every CHOOSE/NUMBER placeholder is replaced."""
     s = schema()["$defs"]
     if kind == "measure":
-        return {"quantity": task.get("quantity"), "value": "NUMBER", "uncertainty": "NUMBER"}
+        bare = task.get("quantity") in s["quantity_without_uncertainty"]["enum"]
+        return {"quantity": task.get("quantity"), "value": "NUMBER",
+                "uncertainty": "NUMBER, or the JSON value null (no quotes)" if bare else "NUMBER"}
     if kind == "vet":
         verdicts = "|".join(s["verdict"]["enum"])
         tests = {t: {"result": "CHOOSE: pass or fail, or the JSON value null (no quotes)", "evidence": []}
@@ -1444,7 +1456,7 @@ def cmd_next(args):
         raise ToolError("the desk returned an unexpected unit")
     unit = info["id"]
     if info.get("schema_version") != schema().get("x-schema-version"):
-        say("STOP: the desk uses a different answer schema; update the tools (git pull --ff-only), then try again")
+        say("STOP: the desk uses a newer answer schema: update with git pull in wanderers-tools, then try again")
         request("POST", "/desk/release", body={"unit": unit, "reason": "other"}, key=key)
         return EXIT_STOP
     d = unit_dir(unit)
@@ -1461,6 +1473,7 @@ def cmd_next(args):
     st["taken_at"] = taken
     save_state(st)
     say(f"took unit {unit} ({info['kind']}, {safe_token(info.get('level'))}, {int(info.get('points', 0))} points)")
+    say(recorded_model_line())
     left = time_left(st, now)
     if left is not None:
         say(f"time limit: {fmt_dur(left)} left")
@@ -1784,6 +1797,7 @@ def cmd_answer(args):
     st = load_state()
     say(f"answer sent for {unit} (sha256 {digest[:16]}...); it will be checked against the bundle and "
         "independent answers before it counts. Local unit files removed.")
+    say(recorded_model_line())
     if not st.get("first_answer_reported"):
         st["first_answer_reported"] = True
         save_state(st)

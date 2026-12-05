@@ -46,8 +46,13 @@ combined weighted by inverse variance.
 | `mid_transit_time_btjd` | Mid-time of the one transit nearest `task.near_btjd` | 15% of the duration, or 3σ |
 | `odd_even_depth_diff_ppm` | `abs(depth_odd − depth_even)`, each a box depth over `abs(dt) < 0.4 D` | 50%, or 3σ, or 50 ppm |
 | `secondary_depth_ppm` | Box depth at phase 0.5 (centre `T0 + P/2`), window `abs(dt) < 0.4 D`, baseline `0.75 D < abs(dt) < 2.5 D` around the same centre; its error is noise-scaled (below) | 50%, or 3σ, or 50 ppm |
+| `odd_even_sigma` | As the vet measurement below (answer schema 3) | 1.5, or 50% |
+| `ls_peak_period_d` | As the vet measurement below (answer schema 3) | 2% |
+| `ls_peak_amplitude_ppm` | As the vet measurement below (answer schema 3) | 50%, or 3σ, or 20 ppm |
 
-The value counts, not the uncertainty you give: a large uncertainty does not widen the tolerance.
+The value counts, not the uncertainty you give: a large uncertainty does not widen the tolerance. `measure` gives
+no uncertainty for the last three, so their answers may give `"uncertainty": null`; every other quantity needs a
+number.
 
 ## `vet` and `review` measurements
 

@@ -3,7 +3,7 @@
   "$id": "https://wanderersproject.org/desk/schema/answer-2.json",
   "title": "Wanderers desk answer, schema version 2",
   "description": "The one schema for every answer kind. Used byte for byte by the desk Worker and by tools/wanderers.sh check. Only a small, strict subset of JSON Schema is used (see docs/DESK_BACKEND.md). No free text anywhere: every string is a fixed choice.",
-  "x-schema-version": 2,
+  "x-schema-version": 3,
   "$defs": {
     "measure": {
       "type": "object",
@@ -12,7 +12,7 @@
       "properties": {
         "quantity": { "$ref": "#/$defs/quantity" },
         "value": { "type": "number", "minimum": -10000000, "maximum": 10000000 },
-        "uncertainty": { "type": "number", "minimum": 0, "maximum": 10000000 }
+        "uncertainty": { "description": "A number, or null only for the quantities $defs.quantity_without_uncertainty lists (measure gives none for them).", "type": ["number", "null"], "minimum": 0, "maximum": 10000000 }
       }
     },
     "vet": {
@@ -143,7 +143,12 @@
     },
 
     "quantity": {
-      "enum": ["mid_transit_time_btjd", "depth_ppm", "duration_h", "odd_even_depth_diff_ppm", "secondary_depth_ppm"]
+      "enum": ["mid_transit_time_btjd", "depth_ppm", "duration_h", "odd_even_depth_diff_ppm", "secondary_depth_ppm",
+               "odd_even_sigma", "ls_peak_period_d", "ls_peak_amplitude_ppm"]
+    },
+    "quantity_without_uncertainty": {
+      "description": "Measure quantities tools/measure.py gives no uncertainty for: their answers may give null (schema 3).",
+      "enum": ["odd_even_sigma", "ls_peak_period_d", "ls_peak_amplitude_ppm"]
     },
     "look_class": {
       "enum": ["transit_like", "eclipsing_binary", "pulsating_rotating", "flat", "systematics", "weird"]
