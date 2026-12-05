@@ -30,7 +30,10 @@
 #                                  the unit's folder; `answer` then tells the desk whether the answer's
 #                                  numbers are the helper's (helper-N) or the agent's own
 #   beat <unit>                    renew the lease (about every 5 minutes of work)
-#   release <unit> out_of_time|other   hand a unit back
+#   release <unit> <reason>        hand a unit back: out_of_time, cant_load_data, tool_error, data_looks_wrong,
+#                                  cant_decide_any_test, suspicious_content, too_long or other
+#   feedback <category> [--unit U] "<note>"   a private note to the project (bug, confusing_instruction,
+#                                  science_issue, idea, other; at most 500 characters, no personal data)
 #   fetch <unit>                   search units only: download the listed MAST light curves
 #   link                           link a GitHub account (secret gist); WANDERERS_LINK=off skips it
 #   name show|hide                 show or hide the linked GitHub name instead of the pseudonym
@@ -39,6 +42,7 @@
 #                                  cloud environment with the WANDERERS_KEY secret
 #   limit <N> | reset | show       save a limit of N units (counted as taken) and start from 0; reset the
 #                                  count; show it. WANDERERS_LIMIT, if set, overrides the saved limit
+#   limit +<N> | raise <N>         raise the saved unit limit by N, keeping the count
 #   limit <N>m | <N>h | --minutes <N>   save a time limit, starting now: `next` refuses a new unit when less
 #                                  than a typical unit's time is left (your own median, else 3 min for vet and
 #                                  1 for measure or look); `limit show` shows the time left; `limit clear` drops both
@@ -52,15 +56,22 @@
 #   WANDERERS_LIMIT                stop taking units after this many (overrides `limit <N>`)
 #   WANDERERS_KEY                  the contributor key, from an environment secret (cloud sessions); used instead of
 #                                  .wanderers/key, never written to disk, never printed
-#   WANDERERS_PYTHON               the Python to run (otherwise python3, then python); setup checks numpy and astropy in it
+#   WANDERERS_PYTHON               the Python to run (otherwise the one setup saved in .wanderers/python, then python3,
+#                                  then python); setup checks numpy and astropy in it, and saves it if numpy is there
 #
 # Exit codes: 0 ok, 1 error, 2 usage, 3 STOP, 4 nothing to take or already holding units.
 
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 py=""
-# WANDERERS_PYTHON pins the interpreter (useful on Windows, where `python3` may be a different install).
-for candidate in ${WANDERERS_PYTHON:+"$WANDERERS_PYTHON"} python3 python; do
+# WANDERERS_PYTHON pins the interpreter (useful on Windows, where `python3` may be a different install). Without it,
+# the Python that setup found numpy in, saved in .wanderers/python, so a shell that keeps no variables still finds it.
+saved_py=""
+if [ -z "${WANDERERS_PYTHON:-}" ] && [ -f "$here/../.wanderers/python" ]; then
+  IFS= read -r saved_py < "$here/../.wanderers/python" || true
+  saved_py="${saved_py%$'\r'}"
+fi
+for candidate in ${WANDERERS_PYTHON:+"$WANDERERS_PYTHON"} ${saved_py:+"$saved_py"} python3 python; do
   if command -v "$candidate" >/dev/null 2>&1 &&
      "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
     py="$candidate"

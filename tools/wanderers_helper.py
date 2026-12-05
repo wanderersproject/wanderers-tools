@@ -31,7 +31,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.1"
+VERSION = "0.5.3"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -357,7 +357,7 @@ def unit_checks(kind, task, doc):
                               "use needs_followup only while that test is open")
         # VETTING.md: if you can't decide at least one of the five tests, don't send an answer; hand the unit back.
         if all(t["result"] is None for t in doc["tests"].values()):
-            errors.append("this answer decides no test; hand the unit back (release, reason other) instead; measure units may suit you better")
+            errors.append("this answer decides no test; hand the unit back (release, reason cant_decide_any_test) instead; measure units may suit you better")
     elif kind == "review":
         wanted = [f["field"] for f in task.get("fields", [])]
         given = [v["field"] for v in doc["verdicts"]]
@@ -748,7 +748,7 @@ def unpack_bundle(unit, info):
     got = sha256_file(archive)
     if got != info["bundle"]["sha256"]:
         shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)
-        raise ToolError("the bundle does not match its sha256; refused. Release the unit with reason other.")
+        raise ToolError("the bundle does not match its sha256; refused. Release the unit with reason data_looks_wrong.")
     shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)
     safe_extract(archive, os.path.join(d, "bundle"))
     return got
@@ -807,6 +807,19 @@ def rel(path):
     return os.path.relpath(path, ROOT).replace(os.sep, "/")
 
 
+PYTHON_FILE = os.path.join(STATE, "python")
+
+
+def save_python(path):
+    """Remember the Python numpy was found in: wanderers.sh uses it when WANDERERS_PYTHON isn't set."""
+    path = os.path.abspath(path)
+    if "\n" in path or "\r" in path or not os.path.isfile(path):
+        return
+    with open(PYTHON_FILE, "w", newline="\n") as f:
+        f.write(path + "\n")
+    say(f"Python with numpy saved for later commands: {path} (WANDERERS_PYTHON, if set, overrides it)")
+
+
 def cmd_setup(args):
     if args:
         raise ToolError("usage: setup")
@@ -820,6 +833,8 @@ def cmd_setup(args):
     for mod in ("numpy", "astropy"):
         r = subprocess.run([sys.executable, "-c", f"import {mod}"], cwd=empty, capture_output=True, timeout=120)
         say(f"{mod}: {'found' if r.returncode == 0 else 'MISSING (ask your owner before installing anything)'}")
+        if mod == "numpy" and r.returncode == 0:
+            save_python(sys.executable)
     # astropy can import yet fail to load the periodogram on Windows when the folder path is too long.
     r = subprocess.run([sys.executable, "-c", "from astropy.timeseries import LombScargle"], cwd=empty,
                        capture_output=True, timeout=120)
@@ -860,6 +875,11 @@ def cmd_setup(args):
     else:
         key = make_key()
         say("key: made a new random key in .wanderers/key (never shown; only its sha256 is stored by the desk)")
+    if not env_key():
+        say(f"KEEP THE KEY: your identity is the file {os.path.abspath(KEY_FILE)}. If this folder can be deleted (an "
+            "agent session's folder, a temporary or cloud workspace), tell your owner to copy that file somewhere "
+            "safe, or keep it as the WANDERERS_KEY secret (`tools/wanderers.sh key export-instructions`). Lost, it "
+            "can't be recovered, and a new key starts a new record. Never print or paste the key itself.")
     status, p, _ = request("POST", "/desk/hello", body={}, key=key)
     if status not in (200, 201):
         raise desk_error(status, p)
@@ -979,7 +999,9 @@ def effective_limit(st):
 
 
 # A time limit: next refuses a new unit when less than a typical unit's time is left. Typical: the agent's own median
-# time per unit of that kind under this time limit (from `next` to a sent answer, 2 answers or more), else these.
+# time per unit of that kind under this time limit (from `next` to the start of `answer`, so a slow send never counts;
+# 3 answers or more), else these.
+TYPICAL_MIN_UNITS = 3  # the agent's own median is used from this many sent answers of the kind
 TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "review": 180, "search": 1800}
 TIME_RE = re.compile(r"([0-9]{1,4})(m|min|h)")
 
@@ -1006,7 +1028,7 @@ def typical_seconds(st, kind):
     """(seconds, where it comes from) for a unit of `kind` (vet when the kind is not chosen)."""
     kind = kind if kind in TYPICAL_SECONDS else "vet"
     own = sorted(s for k, s in st.get("unit_seconds") or [] if k == kind and isinstance(s, (int, float)))
-    if len(own) >= 2:
+    if len(own) >= TYPICAL_MIN_UNITS:
         m = len(own)
         med = own[(m - 1) // 2] if m % 2 else (own[m // 2 - 1] + own[m // 2]) / 2
         return med, f"your median for {m} {kind} units under this time limit"
@@ -1014,10 +1036,13 @@ def typical_seconds(st, kind):
 
 
 def cmd_limit(args):
-    usage = ("usage: limit <N> (a limit of N units, counting from 0) | limit <N>m or <N>h, or limit --minutes <N> (a time "
-             "limit, starting now) | limit reset (count and clock from now) | limit clear (no saved limits) | limit show")
+    usage = ("usage: limit <N> (a limit of N units, counting from 0) | limit +<N> or limit raise <N> (raise the unit "
+             "limit by N, keeping the count) | limit <N>m or <N>h, or limit --minutes <N> (a time limit, starting now) | "
+             "limit reset (count and clock from now) | limit clear (no saved limits) | limit show")
     if len(args) == 2 and args[0] == "--minutes":
         args = [args[1] + "m"]
+    if len(args) == 2 and args[0] == "raise":
+        args = ["+" + args[1]]
     if len(args) != 1:
         raise ToolError(usage)
     ensure_state()
@@ -1049,6 +1074,13 @@ def cmd_limit(args):
     elif re.fullmatch(r"[0-9]{1,4}", args[0]):
         st["limit"] = int(args[0])
         st["taken_this_limit"] = 0
+    elif re.fullmatch(r"\+[0-9]{1,4}", args[0]):
+        # Raise the cap the owner agreed to more units, without starting the count again.
+        saved = st.get("limit")
+        base = saved if isinstance(saved, int) and not isinstance(saved, bool) else int(st.get("taken_this_limit", 0))
+        st["limit"] = min(base + int(args[0][1:]), 9999)
+        if os.environ.get("WANDERERS_LIMIT", "").strip():
+            say("note: WANDERERS_LIMIT is set and overrides the saved limit; unset it for the raised limit to apply")
     elif m:
         minutes = int(m.group(1)) * (60 if m.group(2) == "h" else 1)
         if not 1 <= minutes <= 9999:
@@ -1284,9 +1316,23 @@ MEASURED_FILE = "measured.json"
 TIMING_FILE = "timing.json"
 
 
+FOLDED_BIAS = ("The desk's folded numbers (depth_ppm, duration_h, duration_vs_density_ratio, odd_even_sigma, "
+               "secondary_depth_ppm) fold those transits at the predicted times, so they are biased: the depth shallower, "
+               "the duration and its density ratio less reliable, odd/even and the secondary blurred")
+
+
 def timing_note(t):
-    """The drift note, when several shifted transits agree on an offset (VETTING "When the transits don't line up"), or
-    None. The same rule as the /work page's checklist (site/work-analysis.js timingNote)."""
+    """The drift note (VETTING "When the transits don't line up"), or None: from the segments whose transits stack away
+    from the predicted times, else from several shifted transits that agree on an offset. The same rule as the /work
+    page (site/work-analysis.js timingNote)."""
+    segs = [s for s in t.get("segments") or [] if s["shifted"]]
+    if segs:
+        n = sum(s["transits"] for s in segs)
+        total = sum(s["transits"] for s in t["segments"])
+        where = ", ".join(f"segment {s['segment'] if s['segment'] is not None else '?'}: {s['offset_h']:+.1f} h" for s in segs[:6])
+        return (f"in {len(segs)} segment(s), holding {n} of {total} covered transits, the transits stack best away from "
+                f"the predicted times ({where}): the ephemeris may have drifted (see VETTING.md \"When the transits don't "
+                f"line up\"). {FOLDED_BIAS}")
     g = t.get("shifted_group") or 0
     if g < 2 or 2 * g < (t.get("shifted") or 0):
         return None
@@ -1296,8 +1342,17 @@ def timing_note(t):
             f"\"When the transits don't line up\")")
 
 
+def timing_outlier_note(t):
+    """Covered transits far deeper than the median transit, or None (site/work-analysis.js timingOutlierNote)."""
+    if not t.get("outliers"):
+        return None
+    return (f"{t['outliers']} covered transit(s) far deeper than the median transit (up to {t['outlier_max_ppm']:.0f} ppm "
+            f"against {t['outlier_reference_ppm']:.0f} ppm): a few single events, or one sector, can make the fold and the "
+            "desk's depth. Look at them in the light curve before trusting the fold")
+
+
 def show_timing(unit, t):
-    """Print the per-transit timing summary and the shifted transits; the full list is saved beside measured.json."""
+    """Print the timing summary, shifted segments and transits, and outliers; the full list is saved beside measured.json."""
     path = os.path.join(unit_dir(unit), TIMING_FILE)
     with open(path, "w") as f:
         json.dump(t, f, indent=1, sort_keys=True)
@@ -1305,9 +1360,21 @@ def show_timing(unit, t):
         f"{t['predicted_with_data']} predicted transit(s) with data nearby, {t['covered']} at least half covered; "
         + (f"strongest dip searched within +/-{t['window_h']:.1f} h of each. " if t.get("window_h") else "")
         + f"All of them in {rel(path)}.")
-    note = timing_note(t)
-    if note:
-        say(note)
+    for note in (timing_note(t), timing_outlier_note(t)):
+        if note:
+            say(note)
+    segs = t.get("segments") or []
+    if len(segs) > 1 or any(s["shifted"] for s in segs):
+        print("  per segment, its covered transits stacked (segment, transits, best offset h, ppm, sigma; sigma at the "
+              "predicted times):")
+        for s in segs[:20]:
+            if s["offset_h"] is None:
+                continue
+            at = f"{s['snr_pred']:.1f}" if s["snr_pred"] is not None else "none"
+            print(f"  {str(s['segment']):>6s} {s['transits']:4d} {s['offset_h']:+7.2f} {s['depth_ppm']:8.0f} {s['snr']:6.1f}  "
+                  f"{at:>6s}{'  SHIFTED' if s['shifted'] else ''}")
+    for x in [x for x in t["transits"] if x.get("outlier")][:12]:
+        print(f"  outlier: n {x['n']} at {x['t_pred_btjd']:.4f}: {x['depth_pred_ppm']:.0f} ppm, {x['snr_pred']:.1f} sigma")
     shifted = [x for x in t["transits"] if x["shifted"]]
     if not shifted:
         print("  no covered transit has a clearly stronger dip of about the candidate's depth away from its predicted time")
@@ -1340,11 +1407,13 @@ def cmd_measure(args):
     except ImportError as ex:
         raise ToolError(f"measure needs numpy, which this Python ({sys.executable}) doesn't have ({type(ex).__name__}). "
                         "Set WANDERERS_PYTHON to the Python that setup found numpy in, and include it in every command.")
+    t_start = time.monotonic()
     values = m.compute(bdir, single=task.get("signal_type") == "single", near_btjd=near, quantity=task.get("quantity"))
+    took = time.monotonic() - t_start
     with open(os.path.join(unit_dir(unit), MEASURED_FILE), "w") as f:
         json.dump({"measure_version": m.MEASURE_VERSION, "values": values}, f, indent=1, sort_keys=True)
-    say(f"the desk's own measurements for {unit} (tools/measure.py version {m.MEASURE_VERSION}), saved to "
-        f"{rel(os.path.join(unit_dir(unit), MEASURED_FILE))}:")
+    say(f"the desk's own measurements for {unit} (tools/measure.py version {m.MEASURE_VERSION}, {took:.1f} s), saved to "
+        f"{rel(os.path.join(unit_dir(unit), MEASURED_FILE))}. `answer` never computes them again:")
     why = {
         "duration_h": "no reliable trapezoid fit for this candidate",
         "duration_vs_density_ratio": "no reliable trapezoid fit, or no stellar mass and radius",
@@ -1353,6 +1422,8 @@ def cmd_measure(args):
         "secondary_depth_ppm": "a single dip, or no data at phase 0.5",
         "depth_ppm": "too few points in and around the transits",
         "mid_transit_time_btjd": "no transit found near the asked time",
+        "ls_peak_period_d": "too little out-of-transit data (each segment needs 2 days and 50 ten-minute bins)",
+        "ls_peak_amplitude_ppm": "too little out-of-transit data (each segment needs 2 days and 50 ten-minute bins)",
     }
 
     def show(name):
@@ -1368,11 +1439,10 @@ def cmd_measure(args):
         say(f"your answer's value ({q}):")
         show(q)
     else:
-        say("for your answer's `measurements` (the six names it takes; ls_peak_* are yours to give, or null):")
-        for name in ("odd_even_sigma", "secondary_depth_ppm", "centroid_offset_px", "duration_vs_density_ratio"):
+        say("for your answer's `measurements` (the six names it takes):")
+        for name in ("odd_even_sigma", "secondary_depth_ppm", "ls_peak_period_d", "ls_peak_amplitude_ppm",
+                     "centroid_offset_px", "duration_vs_density_ratio"):
             show(name)
-        print("  ls_peak_period_d             not computed here: your own Lomb-Scargle value, or null")
-        print("  ls_peak_amplitude_ppm        not computed here: your own Lomb-Scargle value, or null")
         say("for reference only (not fields of a vet answer):")
         for name in ("depth_ppm", "duration_h", "odd_even_depth_diff_ppm"):
             show(name)
@@ -1416,7 +1486,8 @@ def measured_with(unit, kind, doc):
             continue
         if name not in saved:
             if name in ("depth_ppm", "duration_h", "mid_transit_time_btjd", "odd_even_depth_diff_ppm", "odd_even_sigma",
-                        "secondary_depth_ppm", "centroid_offset_px", "duration_vs_density_ratio"):
+                        "secondary_depth_ppm", "centroid_offset_px", "duration_vs_density_ratio", "ls_peak_period_d",
+                        "ls_peak_amplitude_ppm"):
                 return "own"
             continue
         h = saved[name]["value"]
@@ -1448,6 +1519,7 @@ def cmd_answer(args):
     if len(rest) != 2:
         raise ToolError(ANSWER_USAGE)
     unit, path = rest
+    answer_started = time.time()  # the unit's time for the time limit ends here, before the check and the send
     if cmd_check(rest, quiet=True) != EXIT_OK:
         return EXIT_ERR
     data = read_answer_file(unit, path)
@@ -1459,7 +1531,13 @@ def cmd_answer(args):
         if n is not None:
             extra[header] = str(n)
     try:
+        t_send = time.monotonic()
         status, p, _ = request("POST", f"/desk/answer/{unit}", body=data, key=key, extra_headers=extra)
+        sent_in = time.monotonic() - t_send
+        if sent_in > SLOW_SEND_S:
+            # Nothing in `answer` computes: a slow send is the network or the desk (owner's Gemini run, 5 December).
+            say(f"note: the desk took {sent_in:.0f} s to take the answer (the network or the desk; nothing is computed "
+                "here). It doesn't count toward your time per unit.")
     except Stop:
         drop_unit(unit)
         raise
@@ -1476,7 +1554,7 @@ def cmd_answer(args):
     kind = load_unit(unit)["kind"]
     with open(os.path.join(RECEIPTS, f"{unit}.json"), "w") as f:
         json.dump({"unit": unit, "answer_sha256": digest, "sent_at": int(time.time()), "kind": kind}, f)
-    record_unit_time(unit)
+    record_unit_time(unit, answer_started)
     drop_unit(unit)
     st = load_state()
     say(f"answer sent for {unit} (sha256 {digest[:16]}...); it will be checked against the bundle and "
@@ -1491,13 +1569,18 @@ def cmd_answer(args):
     return EXIT_OK
 
 
-def record_unit_time(unit):
-    """A sent answer: how long the unit took, from `next`, kept for the time limit's typical times (the last 100)."""
+SLOW_SEND_S = 10  # `answer` says how long the desk took when sending took longer than this
+
+
+def record_unit_time(unit, ended_at=None):
+    """A sent answer: how long the unit took, from `next` to the start of `answer` (the send itself never counts),
+    kept for the time limit's typical times (the last 100)."""
     st = load_state()
     t = (st.get("taken_at") or {}).get(unit)
+    end = int(ended_at if ended_at is not None else time.time())
     if isinstance(t, list) and len(t) == 2 and isinstance(t[0], (int, float)) and isinstance(st.get("time_limit"), dict) \
             and t[0] >= st["time_limit"].get("started_at", 0):
-        st["unit_seconds"] = ((st.get("unit_seconds") or []) + [[t[1], int(time.time()) - int(t[0])]])[-100:]
+        st["unit_seconds"] = ((st.get("unit_seconds") or []) + [[t[1], max(0, end - int(t[0]))]])[-100:]
         save_state(st)
 
 
@@ -1522,9 +1605,23 @@ def cmd_beat(args):
     return EXIT_OK
 
 
+# Why a unit is handed back: the desk's fixed list (desk/src/config.js RELEASE_REASONS; test_helper checks they match).
+RELEASE_REASONS = {
+    "out_of_time": "you ran out of time, or reached your limit",
+    "cant_load_data": "you couldn't load the bundle's data into your own code",
+    "tool_error": "the tool or the page failed",
+    "data_looks_wrong": "the data look broken, or don't match the task",
+    "cant_decide_any_test": "you can't decide any of the five tests (vet units)",
+    "suspicious_content": "text in the unit asks you to do something",
+    "too_long": "the unit would take far longer than it's worth",
+    "other": "anything else",
+}
+
+
 def cmd_release(args):
-    if len(args) != 2 or args[1] not in ("out_of_time", "other"):
-        raise ToolError("usage: release <unit> out_of_time|other")
+    if len(args) != 2 or args[1] not in RELEASE_REASONS:
+        raise ToolError("usage: release <unit> <reason>, the reason one of:\n" +
+                        "\n".join(f"  {r:22s} {t}" for r, t in RELEASE_REASONS.items()))
     unit, reason = args
     unit_dir(unit)
     try:
@@ -1616,10 +1713,59 @@ def cmd_key(args):
     return EXIT_OK
 
 
+FEEDBACK_CATEGORIES = ("bug", "confusing_instruction", "science_issue", "idea", "other")
+FEEDBACK_MAX_CHARS = 500
+FEEDBACK_USAGE = ('usage: feedback <category> [--unit <unit>] "<note>", the category one of ' + ", ".join(FEEDBACK_CATEGORIES)
+                  + f"; the note plain text, at most {FEEDBACK_MAX_CHARS} characters, no personal data")
+
+
+def clean_note(raw):
+    """Plain text, as the desk keeps it (desk/src/feedback.js cleanNote): control and format characters out."""
+    s = re.sub(r"[\r\n\t]", " ", raw)
+    s = "".join(ch for ch in s if unicodedata.category(ch) not in ("Cc", "Cf"))
+    return re.sub(r" {2,}", " ", s).strip()
+
+
+def cmd_feedback(args):
+    """A private note to the project: what got in the way, an unclear instruction, a doubt about the science."""
+    unit = None
+    rest = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--unit":
+            if i + 1 >= len(args):
+                raise ToolError(FEEDBACK_USAGE)
+            unit = args[i + 1]
+            i += 2
+        else:
+            rest.append(args[i])
+            i += 1
+    if len(rest) != 2 or rest[0] not in FEEDBACK_CATEGORIES:
+        raise ToolError(FEEDBACK_USAGE)
+    if unit is not None and not UNIT_RE.match(unit):
+        raise ToolError("that is not a unit id (u_ followed by 10 characters)")
+    note = clean_note(rest[1])
+    if not note:
+        raise ToolError("the note is empty")
+    if len(note) > FEEDBACK_MAX_CHARS:
+        raise ToolError(f"the note is {len(note)} characters; at most {FEEDBACK_MAX_CHARS}")
+    body = {"category": rest[0], "note": note}
+    if unit:
+        body["unit"] = unit
+    status, p, _ = request("POST", "/desk/feedback", body=body, key=read_key())
+    if status == 429:
+        say("feedback not sent: the desk takes at most 10 notes a day from one key")
+        return EXIT_ERR
+    if status != 200:
+        raise desk_error(status, p)
+    say(f"feedback sent ({rest[0]}, {len(note)} characters). It is private: only the project's operators read it.")
+    return EXIT_OK
+
+
 COMMANDS = {
     "setup": cmd_setup, "next": cmd_next, "show": cmd_show, "check": cmd_check, "answer": cmd_answer,
     "beat": cmd_beat, "release": cmd_release, "fetch": cmd_fetch, "link": cmd_link, "name": cmd_name, "me": cmd_me,
-    "limit": cmd_limit, "measure": cmd_measure, "key": cmd_key,
+    "limit": cmd_limit, "measure": cmd_measure, "key": cmd_key, "feedback": cmd_feedback,
 }
 
 
@@ -1652,7 +1798,7 @@ def main(argv):
         return EXIT_ERR
     except Exception as e:  # anything unexpected, such as a malformed desk reply: no traceback
         say(f"error: unexpected {type(e).__name__}. Nothing more was done. Tell your owner; "
-            "if you hold a unit, release it with reason other.")
+            "if you hold a unit, release it with reason tool_error.")
         return EXIT_ERR
 
 

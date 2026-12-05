@@ -25,7 +25,7 @@ import sys
 
 import numpy as np
 
-MEASURE_VERSION = "2"
+MEASURE_VERSION = "3"
 
 
 def js_round(x):
@@ -250,6 +250,115 @@ def centroid_offset(pixels):
     return sum(offsets) / len(offsets)
 
 
+LS = {"BIN_D": 10 / 1440, "MIN_POINTS": 50, "MIN_BINS": 50, "MIN_SPAN_D": 2, "PMIN_D": 0.05, "PMAX_FRAC": 1 / 3,
+      "OVERSAMPLE": 5, "MAX_FREQS": 200000}
+
+
+def ls_peak(cols, t0, P, dur):
+    """The light curve's strongest periodicity by the fixed rule in tools/DEFINITIONS.md ("ls_peak"); the twin of
+    desk/src/recompute.js lsPeak. Returns {period_d, amplitude_ppm, power} or None.
+
+    Per segment: good cadences / the segment's median; cadences within one duration of a predicted transit centre
+    dropped; a least-squares line removed; 10-minute bins. Segments need 50 cadences, 50 bins and a 2-day span.
+    Frequencies 1/Pmax to 1/0.05 d^-1 in steps of 1/(5 x the longest span), Pmax a third of that span. Generalised
+    Lomb-Scargle per segment, averaged weighted by bins; the highest local maximum, its period refined by a parabola.
+    """
+    good = (cols["quality"] == 0) & np.isfinite(cols["time"]) & np.isfinite(cols["flux"])
+    idx_all = np.nonzero(good)[0]
+    seg = cols["segment"][idx_all]
+    keys = np.where(np.isfinite(seg), seg, np.inf)  # a missing segment number is one group, as in the desk
+    groups = [idx_all[keys == k] for k in np.unique(keys)]
+    series = []
+    for idx in sorted(groups, key=lambda g: (float(cols["time"][g].min()), int(g[0]))):
+        med = float(np.median(cols["flux"][idx]))
+        if not math.isfinite(med) or med == 0:
+            continue
+        t = cols["time"][idx]
+        if dur > 0 and math.isfinite(t0):
+            dt = t - t0
+            if P:
+                dt = dt - js_round(dt / P) * P
+            keep = np.abs(dt) >= dur
+        else:
+            keep = np.ones(len(t), bool)
+        k_idx = idx[keep]
+        if len(k_idx) < LS["MIN_POINTS"]:
+            continue
+        k_idx = k_idx[np.lexsort((k_idx, cols["time"][k_idx]))]
+        tk = cols["time"][k_idx]
+        fk = cols["flux"][k_idx] / med
+        x = tk - tk[0]
+        n = len(x)
+        st, sf, stt, stf = float(np.sum(x)), float(np.sum(fk)), float(np.sum(x * x)), float(np.sum(x * fk))
+        den = n * stt - st * st
+        slope = (n * stf - st * sf) / den if den > 0 else 0.0
+        icpt = (sf - slope * st) / n
+        b = np.floor(x / LS["BIN_D"]).astype(np.int64)
+        keys, inv = np.unique(b, return_inverse=True)
+        cnt = np.bincount(inv)
+        bt = np.bincount(inv, weights=tk) / cnt
+        by = np.bincount(inv, weights=fk - (icpt + slope * x)) / cnt
+        span = float(bt[-1] - bt[0]) if len(bt) else 0.0
+        if len(bt) >= LS["MIN_BINS"] and span >= LS["MIN_SPAN_D"]:
+            series.append((bt, by, span))
+    if not series:
+        return None
+    tref = series[0][0][0]
+    longest = max(s[2] for s in series)
+    fmin = 1 / (LS["PMAX_FRAC"] * longest)
+    fmax = 1 / LS["PMIN_D"]
+    df = 1 / (LS["OVERSAMPLE"] * longest)
+    if not fmax > fmin:
+        return None
+    nf = min(LS["MAX_FREQS"], math.floor((fmax - fmin) / df) + 1)
+    freqs = fmin + np.arange(nf) * df
+    power = np.zeros(nf)
+    amp = np.zeros(nf)
+    total = sum(len(s[0]) for s in series)
+    for bt, by, _ in series:
+        N = len(bt)
+        w = N / total
+        y = by - np.mean(by)
+        YY = float(np.mean(y * y))
+        if not YY > 0:
+            continue
+        x = bt - tref
+        # exp(2 pi i f x) for the chunk's frequencies, each row the last times exp(2 pi i df x) (as recompute.js rotates
+        # cos and sin), started afresh from exp(2 pi i f_a x) each chunk; sums as matrix-vector products; cos^2, sin^2
+        # and cos sin from Z^2 (double angles). About 10 times faster than cos and sin of every point at every frequency.
+        step = np.exp(2j * math.pi * df * x)
+        mean_w = np.full(N, 1.0 / N)
+        y_w = y / N
+        for a in range(0, nf, 512):
+            k = min(512, nf - a)
+            Z = np.empty((k, N), dtype=complex)
+            Z[0] = np.exp(2j * math.pi * freqs[a] * x)
+            Z[1:] = step
+            np.cumprod(Z, axis=0, out=Z)
+            m1 = Z @ mean_w
+            my = Z @ y_w
+            m2 = np.einsum("ij,ij->i", Z, Z) / N
+            C, S, YC, YS = m1.real, m1.imag, my.real, my.imag
+            CC = 0.5 + 0.5 * m2.real - C * C
+            SS = 0.5 - 0.5 * m2.real - S * S
+            CS = 0.5 * m2.imag - C * S
+            D = CC * SS - CS * CS
+            ok = D > 0
+            Ds = np.where(ok, D, 1.0)
+            power[a:a + k] += np.where(ok, w * (SS * YC * YC + CC * YS * YS - 2 * CS * YC * YS) / (YY * Ds), 0.0)
+            amp[a:a + k] += np.where(ok, w * np.hypot((YC * SS - YS * CS) / Ds, (YS * CC - YC * CS) / Ds), 0.0)
+    if nf < 3:
+        return None
+    k = np.arange(1, nf - 1)
+    peaks = k[(power[k] > power[k - 1]) & (power[k] >= power[k + 1])]
+    if not len(peaks):
+        return None
+    best = int(peaks[np.argmax(power[peaks])])
+    den = power[best - 1] - 2 * power[best] + power[best + 1]
+    shift = max(-0.5, min(0.5, 0.5 * (power[best - 1] - power[best + 1]) / den)) if den != 0 else 0.0
+    return {"period_d": 1 / (fmin + (best + shift) * df), "amplitude_ppm": float(amp[best] * 1e6), "power": float(power[best])}
+
+
 def _float(v):
     try:
         x = float(v)
@@ -272,7 +381,8 @@ def compute(folder, single=None, near_btjd=None, quantity=None):
         raise ValueError("candidate.json is missing")
     star = read_json("star.json", {})
     pixels = read_json("pixels.json", None)
-    lc = prepare(load_lightcurve(os.path.join(folder, "lightcurve.csv")))
+    cols = load_lightcurve(os.path.join(folder, "lightcurve.csv"))
+    lc = prepare(cols)
 
     period = _float(cand.get("period_days"))
     is_single = bool(single) or not (period > 0)
@@ -345,14 +455,19 @@ def compute(folder, single=None, near_btjd=None, quantity=None):
     off = centroid_offset(pixels)
     if off is not None:
         put("centroid_offset_px", off, None)
+    ls = ls_peak(cols, t0, P, dur)
+    if ls:
+        put("ls_peak_period_d", ls["period_d"], None)
+        put("ls_peak_amplitude_ppm", ls["amplitude_ppm"], None)
     return refs
 
 
 TIMING = {"WINDOW_D": 3, "WINDOW_P": 0.1, "HALF_IN": 0.5, "OUT_LO": 0.75, "OUT_HI": 2.5, "BINS_IN": 10, "BINS_WIN": 40,
-          "MAX_LISTED": 400}
+          "MAX_LISTED": 400, "OUTLIER_X": 4, "OUTLIER_SNR": 5, "SEG_SNR": 5, "SEG_GAIN": 3,
+          "SEG_MIN": 2}
 
 
-def timing_of(lc, t0, P, dur, depth_ref=None):
+def timing_of(lc, t0, P, dur, depth_ref=None, segments=None):
     """Per-transit timing: context, not a checked measurement (desk/src/recompute.js timingOf, line by line).
 
     For each predicted transit with data in its window (+-max(3 D, 0.1 P), or +-3 D for a single dip): the share of the
@@ -362,6 +477,11 @@ def timing_of(lc, t0, P, dur, depth_ref=None):
     dip is at least D away (not at the window's edge), at 3 sigma or more, 2 sigma or more above the dip at the
     predicted time, and 0.5 to 2 times depth_ref (when given). Dips that sit hours off at the same offset in several
     transits mean the ephemeris has drifted (VETTING "When the transits don't line up").
+
+    Outliers: covered transits whose dip at the predicted time is 4 x the median covered dip or more (depth_ref when
+    that median isn't positive), at 5 sigma or more. Per segment (segments: [{segment, lo, hi}]): the covered transits
+    stacked at each offset (inverse-variance mean); with 2 or more of them, shifted when the best offset is at least D away (not at the edge),
+    at 5 sigma or more, 3 sigma above the stack at the predicted times, and 0.5 to 2 x depth_ref.
     """
     T = TIMING
     t_all, f_all = lc
@@ -371,7 +491,7 @@ def timing_of(lc, t0, P, dur, depth_ref=None):
     S = np.concatenate([[0.0], np.cumsum(g)])
     Q = np.concatenate([[0.0], np.cumsum(g * g)])
     if not len(t) or not dur > 0 or not math.isfinite(t0):
-        return {"window_h": None, "step_h": None, "transits": [], "listed_all": True}
+        return {"window_h": None, "step_h": None, "transits": [], "segments": [], "listed_all": True}
     W = max(T["WINDOW_D"] * dur, T["WINDOW_P"] * P) if P else T["WINDOW_D"] * dur
     out = {"window_h": W * 24, "step_h": (dur * 24) / 10, "transits": [], "listed_all": True}
     K = math.floor((10 * W) / dur)
@@ -379,7 +499,7 @@ def timing_of(lc, t0, P, dur, depth_ref=None):
     offs = (ks * dur) / 10
 
     def box(c):
-        """Box dips at the centres in array c -> (depth, snr) arrays, NaN where there are too few points."""
+        """Box dips at the centres in array c -> (depth, variance, snr) arrays, NaN where there are too few points."""
         h = T["HALF_IN"] * dur
         i0 = np.searchsorted(t, c - h, "right")
         i1 = np.searchsorted(t, c + h, "left")
@@ -404,7 +524,19 @@ def timing_of(lc, t0, P, dur, depth_ref=None):
         ok &= v > 0
         depth = np.where(ok, mo - mi, np.nan)
         snr = np.where(ok, (mo - mi) / np.sqrt(np.where(ok, v, 1.0)), np.nan)
-        return depth, snr
+        return depth, np.where(ok, v, np.nan), snr
+
+    def seg_of(c):
+        if not segments:
+            return None
+        best = None
+        for s in segments:
+            d = s["lo"] - c if c < s["lo"] else (c - s["hi"] if c > s["hi"] else 0)
+            if best is None or d < best[0]:
+                best = (d, s["segment"])
+        return best[1]
+
+    scans = []
 
     def share(lo, width, bins):
         i0 = np.searchsorted(t, lo, "left")
@@ -421,8 +553,9 @@ def timing_of(lc, t0, P, dur, depth_ref=None):
         if len(out["transits"]) >= T["MAX_LISTED"]:
             out["listed_all"] = False
             break
-        pd, ps = box(np.array([c]))
-        depth, snr = box(c + offs)
+        pd, _, ps = box(np.array([c]))
+        depth, var, snr = box(c + offs)
+        scans.append((depth, var))
         top = None
         if np.any(np.isfinite(snr)):
             j = int(np.argmax(np.where(np.isfinite(snr), snr, -np.inf)))
@@ -435,6 +568,7 @@ def timing_of(lc, t0, P, dur, depth_ref=None):
         out["transits"].append({
             "n": n,
             "t_pred_btjd": float(c),
+            "segment": seg_of(c),
             "coverage": coverage,
             "window_coverage": share(c - W, 2 * W, T["BINS_WIN"]),
             "depth_pred_ppm": pred["depth"] * 1e6 if pred else None,
@@ -443,8 +577,69 @@ def timing_of(lc, t0, P, dur, depth_ref=None):
             "dip_depth_ppm": top["depth"] * 1e6 if top else None,
             "dip_snr": top["snr"] if top else None,
             "shifted": shifted,
+            "outlier": False,
+        })
+
+    covered = [x for x in out["transits"] if x["coverage"] >= 0.5 and x["depth_pred_ppm"] is not None]
+    med = _median(sorted(x["depth_pred_ppm"] for x in covered)) if len(covered) >= 3 else None
+    ref = med if med is not None and med > 0 else (depth_ref * 1e6 if depth_ref is not None and depth_ref > 0 else None)
+    out["outlier_reference_ppm"] = ref
+    if ref is not None:
+        for x in covered:
+            x["outlier"] = bool(x["depth_pred_ppm"] >= T["OUTLIER_X"] * ref and x["snr_pred"] >= T["OUTLIER_SNR"])
+
+    groups = {}
+    for i, x in enumerate(out["transits"]):
+        if x["coverage"] < 0.5:
+            continue
+        groups.setdefault("none" if x["segment"] is None else str(x["segment"]), (x["segment"], []))[1].append(i)
+    out["segments"] = []
+    for seg, idx in groups.values():
+        sw = np.zeros(2 * K + 1)
+        sd = np.zeros(2 * K + 1)
+        for i in idx:
+            d, v = scans[i]
+            ok = np.isfinite(v)
+            sw = sw + np.where(ok, 1 / np.where(ok, v, 1.0), 0.0)
+            sd = sd + np.where(ok, np.where(ok, d, 0.0) / np.where(ok, v, 1.0), 0.0)
+        has = sw > 0
+        snr = np.where(has, sd / np.sqrt(np.where(has, sw, 1.0)), -np.inf)
+        best = at0 = None
+        if has.any():
+            j = int(np.argmax(snr))
+            best = {"k": j - K, "depth": float(sd[j] / sw[j]), "snr": float(snr[j])}
+        if has[K]:
+            at0 = {"depth": float(sd[K] / sw[K]), "snr": float(snr[K])}
+        ratio = best["depth"] / depth_ref if (best and depth_ref is not None and depth_ref > 0) else None
+        o = (best["k"] * dur) / 10 if best else None
+        out["segments"].append({
+            "segment": seg,
+            "transits": len(idx),
+            "offset_h": o * 24 if best else None,
+            "depth_ppm": best["depth"] * 1e6 if best else None,
+            "snr": best["snr"] if best else None,
+            "depth_pred_ppm": at0["depth"] * 1e6 if at0 else None,
+            "snr_pred": at0["snr"] if at0 else None,
+            "shifted": bool(best and len(idx) >= T["SEG_MIN"] and abs(o) >= dur and abs(best["k"]) < K and best["snr"] >= T["SEG_SNR"]
+                            and best["snr"] >= (at0["snr"] if at0 else 0) + T["SEG_GAIN"]
+                            and (ratio is None or 0.5 <= ratio <= 2)),
         })
     return out
+
+
+def segment_spans(cols):
+    """Each segment's span of good cadences, in order of its first time (desk/src/recompute.js segmentSpans)."""
+    good = (cols["quality"] == 0) & np.isfinite(cols["time"]) & np.isfinite(cols["flux"])
+    spans = {}
+    for s, t in zip(cols["segment"][good], cols["time"][good]):
+        label = (int(s) if float(s).is_integer() else float(s)) if math.isfinite(s) else None
+        x = spans.get(str(label))
+        if x is None:
+            spans[str(label)] = {"segment": label, "lo": float(t), "hi": float(t)}
+        else:
+            x["lo"] = min(x["lo"], float(t))
+            x["hi"] = max(x["hi"], float(t))
+    return sorted(spans.values(), key=lambda x: x["lo"])
 
 
 def _median(s):
@@ -452,7 +647,7 @@ def _median(s):
     return s[(m - 1) // 2] if m % 2 else (s[m // 2 - 1] + s[m // 2]) / 2
 
 
-def timing_summary(transits, dur_h):
+def timing_summary(transits, dur_h, segments=()):
     """Counts, and the largest group of shifted transits whose offsets lie within dur_h of each other (the first in
     offset order on a tie), with its median offset: negative = the dips come early."""
     off = sorted(x["dip_offset_h"] for x in transits if x["shifted"])
@@ -470,6 +665,11 @@ def timing_summary(transits, dur_h):
         "shifted": len(off),
         "shifted_group": len(group),
         "shifted_group_offset_h": _median(group) if group else None,
+        "outliers": sum(1 for x in transits if x["outlier"]),
+        "outlier_max_ppm": max((x["depth_pred_ppm"] for x in transits if x["outlier"]), default=None),
+        "shifted_segments": sum(1 for s in segments if s["shifted"]),
+        "misaligned_share": (sum(s["transits"] for s in segments if s["shifted"]) / sum(s["transits"] for s in segments)
+                             if segments else None),
     }
 
 
@@ -477,13 +677,14 @@ def timing(folder, single=None):
     """The timing of the bundle's predicted transits, with a summary (desk/src/recompute.js computeTiming)."""
     with open(os.path.join(folder, "candidate.json"), "r", encoding="utf-8") as f:
         cand = json.load(f)
-    lc = prepare(load_lightcurve(os.path.join(folder, "lightcurve.csv")))
+    cols = load_lightcurve(os.path.join(folder, "lightcurve.csv"))
+    lc = prepare(cols)
     period = _float(cand.get("period_days"))
     P = None if (bool(single) or not (period > 0)) else period
     dur = _float(cand.get("duration_hours")) / 24
     depth = _float(cand.get("depth_ppm"))
-    out = timing_of(lc, _float(cand.get("epoch_btjd")), P, dur, depth / 1e6 if depth > 0 else None)
-    out.update(timing_summary(out["transits"], dur * 24))
+    out = timing_of(lc, _float(cand.get("epoch_btjd")), P, dur, depth / 1e6 if depth > 0 else None, segment_spans(cols))
+    out.update(timing_summary(out["transits"], dur * 24, out["segments"]))
     return out
 
 
