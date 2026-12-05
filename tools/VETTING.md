@@ -213,7 +213,7 @@ The fields behind these cases:
 **Remember what the pixels can't see:** companions closer than about 1 arcsecond. If `gaia.json` has
 `ruwe` above about 1.4, or a high `ipd_frac_multi_peak`, a close companion is possible even when every
 listed neighbour is ruled out. Leave test D null, or pass it with that caveat in your probability, and
-consider `needs_followup` with `high_resolution_imaging`.
+consider `needs_followup` with `high_resolution_imaging` (with test D null and your probability between 0.3 and 0.6).
 
 ## What to check
 
@@ -283,16 +283,29 @@ values are in `tools/schema/answer.schema.json`, and the measurement definitions
   - `instrumental_systematic`: an instrument or processing artifact;
   - `noise_false_alarm`: noise, no real dip;
   - `cannot_tell`: the data can't decide, and no specific observation would obviously settle it;
-  - `needs_followup`: a planet is plausible, the data can't settle it, and one specific
-    observation would (name it in `followup`). It isn't a way to say "unsure"; that is what the
-    probability is for, and the probability stays your honest one whatever the verdict.
+  - `needs_followup`: you can't lean either way, and one named observation would settle it. Use it only
+    when all three hold:
+    - your `planet_probability` is at least 0.3 and below 0.6 (the desk's "unclear" band). Above that,
+      the verdict is `planet_candidate`; below it, the false-positive verdict you favour. Your
+      probability carries the doubt;
+    - the test that holds you in that band is null, after you have done everything the bundle allows
+      on it;
+    - the observation in `followup` would settle that test, and either outcome would move your
+      probability out of the band.
+
+    An open test D is not enough on its own. Almost every TESS candidate has a neighbour the pixels can't
+    rule out, and astronomers check neighbours for nearly all of them. If D is your only open question
+    and everything else looks like a planet, the answer is `planet_candidate` with your honest
+    probability. If nothing specific would settle it, the answer is `cannot_tell`. `check` enforces the
+    band and the open test.
 - **`planet_probability`:** your honest probability, 0 to 1, that this is a real planet on the
   target star. It is the main thing scored.
-- **`followup`:** null, unless the verdict is `needs_followup`. Then one of:
-  - `radial_velocities`: measure the companion's mass;
-  - `high_resolution_imaging`: find a neighbour within about 2 arcseconds;
-  - `seeing_limited_photometry`: check which nearby resolvable star dims;
-  - `more_transits`: more sectors or ground photometry.
+- **`followup`:** null, unless the verdict is `needs_followup`. Then one of these, and the test it
+  settles must be null in your answer:
+  - `radial_velocities`: measure the companion's mass (test C);
+  - `high_resolution_imaging`: find a neighbour within about 2 arcseconds (test D);
+  - `seeing_limited_photometry`: check which nearby resolvable star dims (test D);
+  - `more_transits`: more sectors or ground photometry (test A or E).
 - **`tests` A–E,** each `pass`, `fail` or `null`, with the evidence names behind it:
   - `A_signal_real`: a real, repeating dip, not noise or a few odd events (steps 2 and 8);
   - `B_not_variability`: not the star's own variability (periodogram, fold shape);
@@ -313,7 +326,7 @@ values are in `tools/schema/answer.schema.json`, and the measurement definitions
   **A Jupiter-sized candidate with nothing against it** is `planet_candidate`, with an honest
   probability. Use `needs_followup` with `radial_velocities` only when something specific makes a
   low-mass star a real possibility, such as a radius near the stellar boundary, a V shape, or a weak
-  Gaia hint.
+  Gaia hint, and only with test C null and your probability between 0.3 and 0.6.
 - **Evidence names** each say what you looked at:
   - a measurement name (one of the six), which must then be a number;
   - a plot or table you made from the bundle:

@@ -31,7 +31,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.4.8"
+VERSION = "0.4.9"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -316,6 +316,17 @@ def measurement_names():
     return list(schema()["$defs"]["vet"]["properties"]["measurements"]["properties"])
 
 
+# needs_followup (docs/research/NEEDS_FOLLOWUP.md): the meter's "unclear" band (desk/src/config.js METER.BANDS), and the
+# test each follow-up settles. Kept equal to desk/src/checks.js by the shared corpus.
+FOLLOWUP_BAND = (0.3, 0.6)
+FOLLOWUP_SETTLES = {
+    "radial_velocities": ["C_not_eb_on_target"],
+    "high_resolution_imaging": ["D_on_target"],
+    "seeing_limited_photometry": ["D_on_target"],
+    "more_transits": ["A_signal_real", "E_consistent"],
+}
+
+
 def unit_checks(kind, task, doc):
     errors = []
     meas = set(measurement_names())
@@ -333,6 +344,16 @@ def unit_checks(kind, task, doc):
             errors.append("followup: give one exactly when the verdict is needs_followup, otherwise null")
         if doc["verdict"] != "cannot_tell" and all(v is None for v in doc["measurements"].values()):
             errors.append("measurements: a verdict other than cannot_tell needs at least one measurement")
+        if doc["verdict"] == "needs_followup":
+            lo, hi = FOLLOWUP_BAND
+            if not (lo <= doc["planet_probability"] < hi):
+                errors.append(f"needs_followup is for probabilities from {lo} to below {hi}; above, use planet_candidate; "
+                              "below, the false-positive verdict you favour")
+            settles = FOLLOWUP_SETTLES.get(doc["followup"])
+            if settles and not any(doc["tests"][n]["result"] is None for n in settles if n in doc["tests"]):
+                letters = " or ".join(n[0] for n in settles)
+                errors.append(f"followup: {doc['followup']} settles test {letters}, which you have already decided; "
+                              "use needs_followup only while that test is open")
         # VETTING.md: if you can't decide at least one of the five tests, don't send an answer; hand the unit back.
         if all(t["result"] is None for t in doc["tests"].values()):
             errors.append("this answer decides no test; hand the unit back (release, reason other) instead; measure units may suit you better")
@@ -739,7 +760,8 @@ def template(kind, task):
         followups = "|".join(str(x) for x in s["followup"]["enum"] if x is not None)
         return {"verdict": f"CHOOSE: {verdicts}", "planet_probability": "NUMBER 0..1",
                 "followup": f"null, or CHOOSE (needs_followup only): {followups}", "tests": tests,
-                "measurements": {m: "NUMBER, or the JSON value null (no quotes)" for m in measurement_names()}, "flags": []}
+                "measurements": {m: "NUMBER, or the JSON value null (no quotes)" for m in measurement_names()},
+                "flags": "LIST any that apply, as [\"a\", \"b\"], or [] for none: " + "|".join(s["flag"]["enum"])}
     if kind == "review":
         return {"verdicts": [{"field": f["field"], "choice": "CHOOSE: a|b|none", "evidence": [], "measurements": {}}
                              for f in task.get("fields", [])]}
