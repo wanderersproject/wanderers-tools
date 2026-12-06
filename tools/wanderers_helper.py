@@ -375,8 +375,9 @@ def unit_checks(kind, task, doc):
         if doc["verdict"] == "needs_followup":
             lo, hi = FOLLOWUP_BAND
             if not (lo <= doc["planet_probability"] < hi):
-                errors.append(f"needs_followup is for probabilities from {lo} to below {hi}; above, use planet_candidate; "
-                              "below, the false-positive verdict you favour")
+                # Change the verdict, never the probability (Gemini Neon moved 0.25 to 0.30 to pass, 6 December).
+                errors.append(f"Keep your probability: needs_followup is for {lo} to below {hi}. Above that, use planet_candidate; "
+                              "below, use the false-positive verdict you favour.")
             settles = FOLLOWUP_SETTLES.get(doc["followup"])
             if settles and not any(doc["tests"][n]["result"] is None for n in settles if n in doc["tests"]):
                 letters = " or ".join(n[0] for n in settles)

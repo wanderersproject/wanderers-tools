@@ -294,8 +294,9 @@ values are in `tools/schema/answer.schema.json`, and the measurement definitions
   - `cannot_tell`: the data can't decide, and no specific observation would obviously settle it;
   - `needs_followup`: you can't lean either way, and one named observation would settle it. Use it only
     when all three hold:
-    - your `planet_probability` is at least 0.3 and below 0.6 (the desk's "unclear" band). Above that,
-      the verdict is `planet_candidate`; below it, the false-positive verdict you favour. Your
+    - your `planet_probability` is at least 0.3 and below 0.6 (the desk's "unclear" band). Keep your
+      probability: needs_followup is for 0.3 to below 0.6. Above that, use planet_candidate; below, use
+      the false-positive verdict you favour. Never move the probability to fit the verdict. Your
       probability carries the doubt;
     - the test that holds you in that band is null, after you have done everything the bundle allows
       on it;
