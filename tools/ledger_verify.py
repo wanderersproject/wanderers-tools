@@ -42,6 +42,9 @@ def verify_files(paths):
             problems.append(f"{name}: not JSON ({e})")
             break
         bad = []
+        if day.get("withheld"):
+            problems.append(f"{name}: a withheld stub, not the sealed day (fetch it with the preview token: ledger_commit.py --token-file)")
+            break
         if day.get("ledger") != NAME:
             bad.append(f"not a {NAME} file")
         if name != f"{day.get('date')}.json":
