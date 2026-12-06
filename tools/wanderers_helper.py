@@ -32,7 +32,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.7"
+VERSION = "0.5.8"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -615,15 +615,71 @@ def recorded_model_line():
     """One short line: the model the desk records this work under, and how to change it after a switch. The model is
     saved at setup, so after the owner switches models mid-chat, answers would stay labelled as the old one."""
     return (f"recorded as {model_name()}; if your owner switched your model, set WANDERERS_MODEL and run "
-            f"`{tool_cmd()} setup` again (same key)")
+            f"`{tool_cmd()} setup` again: it keeps the same key, pseudonym and points, and nothing is re-registered")
+
+
+def setup_with_model_cmd():
+    """`setup` with WANDERERS_MODEL set for that one command, in the shell the tool was run from."""
+    cmd = tool_cmd()
+    if cmd.endswith(".ps1"):
+        return f"$env:WANDERERS_MODEL='<you>'; {cmd} setup"
+    if cmd.endswith(".cmd"):
+        return f"set WANDERERS_MODEL=<you>&& {cmd} setup"
+    return f"WANDERERS_MODEL=<you> {cmd} setup"
+
+
+def model_from_setup_line():
+    """When this command has no WANDERERS_MODEL and setup's saved model is sent (6 December: a session that had stopped
+    passing it sent the model an earlier setup saved), one line saying so; else None."""
+    if normalize_model(os.environ.get("WANDERERS_MODEL", "")):
+        return None
+    saved = str(saved_settings().get("model", ""))
+    if not MODEL_RE.match(saved):
+        return None
+    return (f"model from setup: {saved}; if that's not you, run `{setup_with_model_cmd()}` once "
+            "(same key, nothing re-registered)")
 
 
 def model_name():
     m = normalize_model(os.environ.get("WANDERERS_MODEL", ""))
     if m:
+        remember_reported("model", m)
         return m
     saved = str(saved_settings().get("model", ""))
+    refuse_stale_fallback("model", "WANDERERS_MODEL", saved)
     return saved if MODEL_RE.match(saved) else "unknown"
+
+
+# A model or effort given on a command (WANDERERS_MODEL, WANDERERS_EFFORT) is used for that command; a command without
+# it sends the one setup saved. On 6 December a Haiku session that set them on each command, on a key whose setup had
+# saved Opus, lost them after a context continuation, and 25 answers went in as claude-opus-5-5. So the tool remembers
+# the last model and effort a command gave, and refuses (sends nothing) when a command gives none while that differs
+# from what setup saved: the agent sets it again, or runs setup with the new one.
+def remember_reported(field, value):
+    """Only where setup has saved this field (else there is nothing older to fall back to, and nothing is written)."""
+    try:
+        st = load_state()
+    except (OSError, ValueError):
+        return
+    settings = st.get("settings") if isinstance(st.get("settings"), dict) else {}
+    if not settings.get(field):
+        return
+    last = st.get("reported") if isinstance(st.get("reported"), dict) else {}
+    if last.get(field) != value:
+        st["reported"] = {**last, field: value}
+        save_state(st)
+
+
+def refuse_stale_fallback(field, var, saved):
+    try:
+        st = load_state()
+    except (OSError, ValueError):
+        return
+    last = (st.get("reported") or {}).get(field) if isinstance(st.get("reported"), dict) else None
+    if saved and last and last != saved:
+        raise ToolError(f"{var} is not set for this command, but an earlier command here gave {field} {last} while setup "
+                        f"saved {saved}. Nothing was sent. Set {var} to the {field} you run at on this command "
+                        f"and every later one, or run `{tool_cmd()} setup` again with it.")
 
 
 # Optional, self-reported details sent with each request (DESK_BACKEND.md, "Model details"). Each is
@@ -659,7 +715,13 @@ def client_details():
     out = {}
     saved = saved_settings()
     for field, var, _ in CLIENT_SETTINGS:
-        raw = os.environ.get(var, "").strip() or str(saved.get(field, "")).strip()
+        given = os.environ.get(var, "").strip()
+        if field == "effort":
+            if given and client_field_ok(field, given):
+                remember_reported(field, given)
+            elif not given:
+                refuse_stale_fallback(field, var, str(saved.get(field, "")).strip())
+        raw = given or str(saved.get(field, "")).strip()
         if not raw:
             continue
         if client_field_ok(field, raw):
@@ -1066,6 +1128,8 @@ def cmd_setup(args):
     elif telemetry:
         say("note: WANDERERS_TELEMETRY is minimal or full; ignored")
     st0["settings"] = keep
+    # What setup saved is now what commands without the variables send: no older per-command value stands apart.
+    st0["reported"] = {k: keep[k] for k in ("model", "effort") if k in keep}
     save_state(st0)
     say(f"model {keep.get('model', 'unknown')}, effort {keep.get('effort', 'unknown (not valid as given)')}: saved for later commands")
     if env_key():
@@ -1479,6 +1543,8 @@ def cmd_next(args):
     save_state(st)
     say(f"took unit {unit} ({info['kind']}, {safe_token(info.get('level'))}, {int(info.get('points', 0))} points)")
     say(recorded_model_line())
+    if model_from_setup_line():
+        say(model_from_setup_line())
     left = time_left(st, now)
     if left is not None:
         say(f"time limit: {fmt_dur(left)} left")
@@ -1850,6 +1916,8 @@ def cmd_answer(args):
     say(f"answer sent for {unit} (sha256 {digest[:16]}...); it will be checked against the bundle and "
         "independent answers before it counts. Local unit files removed.")
     say(recorded_model_line())
+    if model_from_setup_line():
+        say(model_from_setup_line())
     if not st.get("first_answer_reported"):
         st["first_answer_reported"] = True
         save_state(st)
@@ -2105,6 +2173,27 @@ COMMANDS = {
 }
 
 
+def command_usage(name):
+    """The lines for one command from the command list at the top of tools/wanderers.sh (one place for the usage)."""
+    try:
+        with open(os.path.join(TOOLS, "wanderers.sh"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    start = lines.index("# Commands:") + 1 if "# Commands:" in lines else len(lines)
+    out = []
+    for line in lines[start:]:
+        if not line.startswith("#   "):
+            break
+        if line.startswith("#   " + name + " ") or line == "#   " + name:  # a command may have several entries
+            out.append(line[4:])
+        elif out and line.startswith("#    "):
+            out.append(line[4:])
+        elif out:
+            break
+    return "\n".join(out) or f"{name}: see the command list at the top of tools/wanderers.sh"
+
+
 def main(argv):
     try:  # never crash on a character the terminal cannot show
         sys.stdout.reconfigure(errors="replace")
@@ -2113,6 +2202,12 @@ def main(argv):
     if not argv or argv[0] not in COMMANDS:
         say("commands: " + ", ".join(COMMANDS) + " (see the top of tools/wanderers.sh)")
         return EXIT_USAGE
+    # `<command> --help` or `-h`: its usage, and nothing else is done (answer's own help also lists the names it takes).
+    if any(a in ("--help", "-h") for a in argv[1:]):
+        if argv[0] == "answer":
+            return cmd_answer(["--help"])
+        print("usage: " + command_usage(argv[0]))
+        return EXIT_OK
     unit = argv[1] if len(argv) > 1 and argv[0] != "next" and UNIT_RE.match(argv[1] or "") else None
     if unit:
         m = unit_meta(unit)
