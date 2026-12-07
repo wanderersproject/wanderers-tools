@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.10"
+VERSION = "0.5.11"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -56,10 +56,19 @@ MEMBER_RE = re.compile(r"^(?:plots/)?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # Names Windows treats as devices (CON, NUL.json, ...) and names it would silently change (a trailing dot).
 WINDOWS_RESERVED_RE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\..*)?$", re.IGNORECASE)
 STOP_REASONS = ("lease_expired", "lease_cap_reached", "unit_settled", "unit_withdrawn", "desk_stopped", "not_your_lease")
-KINDS = ("measure", "look", "vet", "review", "search")
-OPT_IN_KINDS = ("look",)  # sent as X-Wanderers-Kinds (the desk's config.js OPT_IN_KINDS)
+KINDS = ("measure", "look", "vet", "hunt", "review", "search")
+OPT_IN_KINDS = ("look", "hunt")  # sent as X-Wanderers-Kinds (the desk's config.js OPT_IN_KINDS)
+# A hunt unit is a vet bundle plus search.json, answered and checked as a vet unit (the desk's config.js ANSWERED_AS).
+ANSWERED_AS = {"hunt": "vet"}
+
+
+def answer_kind(kind):
+    return ANSWERED_AS.get(kind, kind)
+
+
+
 LEVELS = ("warmup", "solid", "hard", "open")
-MAX_ANSWER_BYTES = {"measure": 4096, "look": 1024, "vet": 32768, "review": 32768, "search": 524288}
+MAX_ANSWER_BYTES = {"measure": 4096, "look": 1024, "vet": 32768, "hunt": 32768, "review": 32768, "search": 524288}
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED = 256 * 1024 * 1024
 MAX_MEMBERS = 64
@@ -319,6 +328,7 @@ def _check(s, value, path, errors):
 
 
 def validate(kind, doc):
+    kind = answer_kind(kind)
     if kind not in KINDS:
         return [f"unknown answer kind {kind}"]
     errors = []
@@ -354,6 +364,7 @@ FOLLOWUP_SETTLES = {
 
 
 def unit_checks(kind, task, doc):
+    kind = answer_kind(kind)
     errors = []
     meas = set(measurement_names())
     if kind == "measure":
@@ -1031,6 +1042,7 @@ def download_bundle(unit, info, key):
 
 def template(kind, task):
     """A skeleton answer that does NOT validate until every CHOOSE/NUMBER placeholder is replaced."""
+    kind = answer_kind(kind)
     s = schema()["$defs"]
     if kind == "measure":
         bare = task.get("quantity") in s["quantity_without_uncertainty"]["enum"]
@@ -1283,7 +1295,7 @@ def effective_limit(st):
 # 3 answers or more), else these.
 TYPICAL_MIN_UNITS = 3  # the agent's own times are used from this many sent answers of the kind
 TYPICAL_MARGIN = 1.3  # typical_seconds keeps max(75th percentile, 1.3 x median) in hand for one more unit
-TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "review": 180, "search": 1800}
+TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "hunt": 180, "review": 180, "search": 1800}
 TIME_RE = re.compile(r"([0-9]{1,4})(m|min|h)")
 
 
@@ -1462,10 +1474,15 @@ def show_unit(info):
                 names.append(f"{rel(p)}  ({os.path.getsize(p)} bytes)")
         framed(f"FILES {unit}", "\n".join(sorted(names)))
     tpl = os.path.join(d, "answer.template.json")
-    say(f"answer kind: {info['kind']} (schema: tools/schema/answer.schema.json, $defs/{info['kind']}; "
+    say(f"answer kind: {info['kind']} (schema: tools/schema/answer.schema.json, $defs/{answer_kind(info['kind'])}; "
         f"measurement definitions: tools/DEFINITIONS.md)")
-    if info["kind"] in ("vet", "review"):
+    if info["kind"] in ("vet", "hunt", "review"):
         say("how to vet, and what every bundle file means: tools/VETTING.md (read it before your first vet unit)")
+    if info["kind"] == "hunt":
+        say("a hunt unit: a signal our own search found, not a known candidate. Most of these are NOT planets. Read "
+            "VETTING.md \"Hunt units\" first, then search.json: how it was found, each automated check with its value and "
+            "threshold, and base_rates (how often noise passes every check). Vet it exactly as a vet unit; the answer is "
+            "a vet answer")
     if info["kind"] == "look":
         say("how to sort a light curve, and what each class means: tools/LOOKING.md (read it before your first look "
             "unit). Look at plots/lightcurve.png first; the numbers are in lightcurve.csv. Nothing to measure: no "
@@ -1828,8 +1845,8 @@ def cmd_measure(args):
         raise ToolError("usage: measure <unit>")
     unit = args[0]
     info = load_unit(unit)
-    if info["kind"] not in ("measure", "vet", "review"):
-        raise ToolError("measure works on measure, vet and review units"
+    if info["kind"] not in ("measure", "vet", "hunt", "review"):
+        raise ToolError("measure works on measure, vet, hunt and review units"
                         + ("; a look unit needs no measurement (tools/LOOKING.md)" if info["kind"] == "look" else ""))
     bdir = os.path.join(unit_dir(unit), "bundle")
     if not os.path.isfile(os.path.join(bdir, "lightcurve.csv")):
@@ -1906,6 +1923,7 @@ def cmd_measure(args):
 
 def measured_with(unit, kind, doc):
     """helper-<version> | own | none: whether the answer's numbers are measure.py's (see the schema's client)."""
+    kind = answer_kind(kind)
     given = {}
     if kind == "measure" and isinstance(doc, dict):
         given[doc.get("quantity")] = doc.get("value")
@@ -2242,8 +2260,8 @@ def cmd_vet_template(args):
         raise ToolError("usage: vet-template <unit>")
     unit = args[0]
     info = load_unit(unit)
-    if info["kind"] != "vet":
-        raise ToolError("vet-template is for vet units; `show` prints the template for other kinds")
+    if answer_kind(info["kind"]) != "vet":
+        raise ToolError("vet-template is for vet and hunt units; `show` prints the template for other kinds")
     s = schema()["$defs"]
     measured = {}
     try:
