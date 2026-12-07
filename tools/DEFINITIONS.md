@@ -78,6 +78,10 @@ Details that decide close cases:
   value (and checks none) when fewer than 20 bins hold points or fewer than 5 are baseline, when no
   shape has a positive depth, or when the best T14 is at either end of the grid. A trapezoid T14 you fit
   yourself is usually close; the bundle's `measured.duration_hours` is a similar fit on flattened flux.
+  The fit is centred on `T0`, so a dip that sits off `T0` makes it too long (and often V-shaped). Since measure
+  version 4 the desk also gives neither value when the stacked dip sits a tenth of `D` or more off `T0`: the box
+  depth over `abs(dt) < D/2` (all transits combined) at centres `T0 + k·D/10`, `k` from −5 to 5, is strongest
+  away from `k = 0` by a signal-to-noise of 2 or more over `k = 0`.
 - **The secondary's error** is scaled like odd/even's: with `N ≥ 4` epochs, by
   `s = max(1, sqrt(χ² / (N − 1)))`, where `χ²` sums (epoch depth − the mean depth)² / its variance.
   `measure` prints the scaled significance, depth ÷ error. Judge a secondary by it, or by the bundle's

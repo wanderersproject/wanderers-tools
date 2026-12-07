@@ -25,7 +25,7 @@ import sys
 
 import numpy as np
 
-MEASURE_VERSION = "3"
+MEASURE_VERSION = "4"
 
 
 def js_round(x):
@@ -176,6 +176,33 @@ def trapezoid_t14(lc, t0, period, dur):
     if best is None or best[1] == 0 or best[1] == TRAP["T14_STEPS"] - 1:
         return None
     return best[2] * dur
+
+
+OFFSET = {"STEP": 0.1, "K": 5, "GAIN": 2.0}
+
+
+def epoch_offset(lc, t0, period, dur):
+    """How far the stacked dip sits from T0, in durations (a multiple of 0.1 from -0.5 to 0.5; 0 = on T0).
+
+    The box depth over the whole duration (|dt| < D/2, baseline 0.75 D < |dt| < 2.5 D, every transit combined) at
+    centres T0 + k D/10 for k = 0, -1, 1, -2, 2, ... -5, 5, in that order; the strongest (depth / error) is kept only
+    when it is strictly stronger than every centre before it. The result is k/10 when the strongest beats the box at T0
+    by GAIN or more, else 0 (and 0 when the box at T0 has no value).
+    """
+    def snr_at(k):
+        d, e, _ = box_depth(lc, t0 + k * OFFSET["STEP"] * dur, period, 0.5 * dur, 0.75 * dur, 2.5 * dur)
+        return d / e if math.isfinite(d) and math.isfinite(e) and e > 0 else None
+
+    s0 = snr_at(0)
+    if s0 is None:
+        return 0.0
+    best_k, best = 0, s0
+    for i in range(1, OFFSET["K"] + 1):
+        for k in (-i, i):
+            s = snr_at(k)
+            if s is not None and s > best:
+                best_k, best = k, s
+    return best_k * OFFSET["STEP"] if best >= s0 + OFFSET["GAIN"] else 0.0
 
 
 CENTROID_R = 3
@@ -398,8 +425,11 @@ def compute(folder, single=None, near_btjd=None, quantity=None):
     d, e, _ = box_depth(lc, t0, P, 0.25 * dur, 0.75 * dur, 2.5 * dur)
     put("depth_ppm", d * 1e6, e * 1e6)
 
-    # Duration: the grid trapezoid T14 (None when the fit is unreliable).
+    # Duration: the grid trapezoid T14 (None when the fit is unreliable), centred on T0, so None too when the stacked
+    # dip sits a tenth of a duration or more off T0 (version 4): a symmetric fit then stretches to cover it.
     t14 = trapezoid_t14(lc, t0, P, dur)
+    if t14 and epoch_offset(lc, t0, P, dur) != 0:
+        t14 = None
     best = {"w": t14} if t14 else None
     if best:
         put("duration_h", best["w"] * 24, 0.1 * best["w"] * 24)
