@@ -15,6 +15,7 @@ The answer checks here (strict_loads, validate, unit_checks) are twins of the de
 import hashlib
 import io
 import json
+import math
 import os
 import platform
 import re
@@ -32,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.9"
+VERSION = "0.5.10"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -1687,6 +1688,103 @@ def timing_outlier_note(t):
             "desk's depth. Look at them in the light curve before trusting the fold")
 
 
+NEIGHBOURS_FILE = "neighbours.json"
+
+
+def _finite(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _round_half_up(x, k):
+    """floor(x * k + 0.5) / k, as the /work page rounds (so the two give the same digits)."""
+    return math.floor(x * k + 0.5) / k
+
+
+def neighbour_check(pixels):
+    """Test D's pass conditions from pixels.json, worked out as VETTING.md "Which star" states them (context: the desk
+    doesn't check it, and the verdict is yours). Per image with a source_fit, every neighbour whose required_eclipse_depth
+    is null gets the distance the fit must clear, offset_from_target_px + 3 x max(sqrt(x_err^2 + floor^2),
+    sqrt(y_err^2 + floor^2)) with floor = systematic_floor_px, and ruled_out_by_fit: its dist_px is further than that
+    (None when a number is missing). The same rule as the /work page (site/work-analysis.js neighbourCheck)."""
+    images = [im for im in pixels if isinstance(im, dict)] if isinstance(pixels, list) else []
+    out = {"images": [], "no_neighbour_could_produce_depth": False, "fit_rules_out_every_neighbour_that_could": False,
+           "d_pass_condition_met": False}
+    if not images:
+        return out
+    could_any, lists_ok, fitted, fit_ok = False, True, 0, True
+    for i, im in enumerate(images):
+        nb = im.get("neighbors")
+        listed = isinstance(nb, list)
+        nb = [n for n in nb if isinstance(n, dict)] if listed else []
+        lists_ok = lists_ok and listed
+        # VETTING: a neighbour could produce the depth unless its required_eclipse_depth is above 1; null counts as could.
+        if any(not (_finite(n.get("required_eclipse_depth")) and n["required_eclipse_depth"] > 1) for n in nb):
+            could_any = True
+        fit = im.get("source_fit")
+        row = {"image": im.get("image", f"img{i + 1}"), "sector": im.get("sector"), "source_fit": isinstance(fit, dict)}
+        if not isinstance(fit, dict):
+            out["images"].append(row)
+            continue
+        fitted += 1
+        cons = fit.get("neighbours_consistent_with_source")
+        off, xe, ye, fl = (fit.get(k) for k in ("offset_from_target_px", "x_err", "y_err", "systematic_floor_px"))
+        # sqrt(a*a + b*b), not hypot: the same floating-point steps as the /work page's twin, so ties fall the same way
+        sigma = (max(math.sqrt(xe * xe + fl * fl), math.sqrt(ye * ye + fl * fl))
+                 if all(_finite(v) for v in (xe, ye, fl)) else None)
+        threshold = off + 3 * sigma if sigma is not None and _finite(off) else None
+        nulls = []
+        for j, n in enumerate(nb):
+            if n.get("required_eclipse_depth") is not None:
+                continue
+            d = n.get("dist_px")
+            nulls.append({"index": j, "x": n.get("x"), "y": n.get("y"), "delta_tmag": n.get("delta_tmag"), "dist_px": d,
+                          "threshold_px": None if threshold is None else _round_half_up(threshold, 1000),
+                          "ruled_out_by_fit": (d > threshold) if threshold is not None and _finite(d) else None})
+        ok = (listed and fit.get("target_consistent") is True and isinstance(cons, list) and not cons
+              and all(n["ruled_out_by_fit"] is True for n in nulls))
+        fit_ok = fit_ok and ok
+        row.update({"target_consistent": fit.get("target_consistent"),
+                    "neighbours_consistent_with_source": len(cons) if isinstance(cons, list) else None,
+                    "offset_from_target_px": off, "x_err": xe, "y_err": ye, "systematic_floor_px": fl,
+                    "fit_sigma_px": None if sigma is None else _round_half_up(sigma, 10000),
+                    "threshold_px": None if threshold is None else _round_half_up(threshold, 1000),
+                    "null_depth_neighbours": nulls, "fit_rules_out_neighbours": ok})
+        out["images"].append(row)
+    out["no_neighbour_could_produce_depth"] = lists_ok and not could_any
+    out["fit_rules_out_every_neighbour_that_could"] = fitted > 0 and fit_ok
+    out["d_pass_condition_met"] = out["no_neighbour_could_produce_depth"] or out["fit_rules_out_every_neighbour_that_could"]
+    return out
+
+
+def show_neighbours(unit, chk):
+    """Print test D's neighbour check (neighbour_check); the per-neighbour list is saved beside measured.json."""
+    path = os.path.join(unit_dir(unit), NEIGHBOURS_FILE)
+    with open(path, "w") as f:
+        json.dump(chk, f, indent=1, sort_keys=True)
+    say("test D's pixel conditions (VETTING.md \"Which star\"; context: the desk doesn't check it). Every neighbour, per "
+        f"image, in {rel(path)}:")
+    if not chk["images"]:
+        print("  no pixels.json images: nothing to check")
+        return
+    for im in chk["images"]:
+        if not im["source_fit"]:
+            print(f"  {im['image']}: no source fit")
+            continue
+        nulls = im["null_depth_neighbours"]
+        out_n = sum(1 for n in nulls if n["ruled_out_by_fit"] is True)
+        thr = f"{im['threshold_px']:.3f} px" if im["threshold_px"] is not None else "not computable (a fit number is missing)"
+        print(f"  {im['image']}: target_consistent {im['target_consistent']}, neighbours_consistent_with_source "
+              f"{im['neighbours_consistent_with_source']}, threshold {thr}; null-depth neighbours ruled out by the fit "
+              f"{out_n} of {len(nulls)}" + ("" if im["fit_rules_out_neighbours"] else "  (not met in this image)"))
+        for n in [n for n in nulls if n["ruled_out_by_fit"] is not True][:8]:
+            print(f"    not ruled out: neighbour {n['index']} at {n['dist_px']} px (delta_tmag {n['delta_tmag']})")
+    print(f"  no_neighbour_could_produce_depth {chk['no_neighbour_could_produce_depth']}, "
+          f"fit_rules_out_every_neighbour_that_could {chk['fit_rules_out_every_neighbour_that_could']}: "
+          f"d_pass_condition_met {chk['d_pass_condition_met']}")
+    say("d_pass_condition_met is the pixels' half of D's pass. It can't see companions closer than about 1 arcsecond: "
+        "check gaia.json's ruwe and ipd_frac_multi_peak too (VETTING.md).")
+
+
 def show_timing(unit, t):
     """Print the timing summary, shifted segments and transits, and outliers; the full list is saved beside measured.json."""
     path = os.path.join(unit_dir(unit), TIMING_FILE)
@@ -1794,6 +1892,13 @@ def cmd_measure(args):
         show_timing(unit, m.timing(bdir, single=task.get("signal_type") == "single"))
     except (ValueError, KeyError, OSError) as ex:
         say(f"transit timing: not computed ({type(ex).__name__}: {str(ex)[:80]})")
+    if info["kind"] != "measure":
+        try:
+            with open(os.path.join(bdir, "pixels.json"), "r", encoding="utf-8") as f:
+                pixels = json.load(f)
+        except (OSError, ValueError):
+            pixels = None
+        show_neighbours(unit, neighbour_check(pixels))
     say("these tie your answer to the data; they are not a reason to skip looking at it. If the transits don't line up "
         "with the ephemeris in some sectors, these numbers (and the difference images) are unreliable there: see VETTING.md.")
     return EXIT_OK

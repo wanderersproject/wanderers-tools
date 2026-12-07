@@ -212,6 +212,11 @@ when several sit at the same offset. If they miss:
       `systematic_floor_px` (√(err² + floor²)).
 - otherwise `null`.
 
+`measure` works this out for you (`neighbour_check`, saved as `neighbours.json`; in the browser
+`measure().neighbour_check` and the checklist's test D): per image, each null-depth neighbour's `threshold_px` and
+`ruled_out_by_fit`, and overall `d_pass_condition_met`. It follows this rule exactly but leaves out the
+close-companion check below.
+
 A neighbour brighter than the target is fine when the fit rules it out: if it were the source, the
 fit would sit on it. (On the known-answer cases this pass was wrong under 1% of the time and
 caught 45% of the planets.)
