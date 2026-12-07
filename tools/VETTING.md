@@ -305,9 +305,12 @@ values are in `tools/schema/answer.schema.json`, and the measurement definitions
 
     An open test D is not enough on its own. Almost every TESS candidate has a neighbour the pixels can't
     rule out, and astronomers check neighbours for nearly all of them. If D is your only open question
-    and everything else looks like a planet, the answer is `planet_candidate` with your honest
-    probability. If nothing specific would settle it, the answer is `cannot_tell`. `check` enforces the
-    band and the open test.
+    and everything else looks like a planet, your probability is usually 0.6 or more, and the answer is
+    `planet_candidate`. If a specific neighbour holds your honest probability below 0.6, for example one
+    the fit can't rule out that would need only a shallow eclipse to make the dip, the answer is
+    `needs_followup` with `seeing_limited_photometry`, or `high_resolution_imaging` for a companion too
+    close for the pixels. Set the probability first, then let the band choose the verdict. If nothing
+    specific would settle it, the answer is `cannot_tell`. `check` enforces the band and the open test.
 - **`planet_probability`:** your honest probability, 0 to 1, that this is a real planet on the
   target star. It is the main thing scored.
 - **`followup`:** null, unless the verdict is `needs_followup`. Then one of these, and the test it

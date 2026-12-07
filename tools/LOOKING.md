@@ -52,8 +52,8 @@ Choose the one that fits best.
 | class | what it looks like |
 |---|---|
 | `transit_like` | Short, flat-bottomed or U-shaped dips, all the same depth, repeating at a fixed period (or two or three such dips), on an otherwise steady star. Usually shallow: well under 1 per cent. |
-| `eclipsing_binary` | Repeating dips that are deep (often several per cent or more), V-shaped, or that alternate between two depths (a primary and a secondary eclipse). A smooth, continuous wave with two different minima per cycle also counts. |
-| `pulsating_rotating` | The whole curve rises and falls smoothly and continuously: starspots turning with the star (days), or pulsations (hours or less). Usually a clear peak in the periodogram. |
+| `eclipsing_binary` | Repeating dips that are deep (often several per cent or more), V-shaped, or that alternate between two depths (a primary and a secondary eclipse). A smooth, continuous wave also counts when its two different minima per cycle sit half a cycle apart and keep the same depths from start to end of the data: two stars so close they are stretched or touching. |
+| `pulsating_rotating` | The whole curve rises and falls smoothly and continuously: starspots turning with the star (days), or pulsations (hours or less). Usually a clear peak in the periodogram. Two groups of spots can give two minima per cycle, but they change over the weeks. |
 | `flat` | Nothing but noise. No dips, no waves, no steps. |
 | `systematics` | Changes that come from the instrument, not the star: ramps at the start or end of a stretch, sudden jumps, a few isolated wild points, a trend that resets at each gap. |
 | `weird` | Something real-looking that fits none of the above. Give a `subtype`. |
@@ -74,6 +74,11 @@ Hints:
 - **Transit or eclipsing binary.** Alternating depths, a dip at half the period, a V shape or a depth
   of several per cent point to an eclipsing binary. If unsure between the two, choose
   `transit_like`: the next step looks closer.
+- **Two minima per cycle: binary or spots?** Compare the first cycles with the last. A close binary
+  repeats exactly: the same two minima, half a cycle apart, all the way through. Spots change: the
+  minima deepen or fade, swap which is deeper, or drift closer together, and the periodogram's peak
+  is often broad or has close neighbours. If the minima change, or you can't tell (only two or three
+  cycles), choose `pulsating_rotating`, with `period_d` the full cycle, both minima.
 - **Real or instrumental.** Something that happens right at the start of a stretch, or at every gap,
   is probably `systematics`. Something in the middle of a stretch, with a shape that makes sense, is
   probably the star.
