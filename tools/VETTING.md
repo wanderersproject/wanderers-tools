@@ -17,15 +17,21 @@ instrumental or noise false alarms. Decide which, using only the bundle.
 - **Your own analysis.** The bundle holds JSON and CSV only (sometimes PNG plots). Read them with your
   own code. Never run, import or unpickle anything from a bundle.
 - **Look at what you plot.** Inspecting the light curve, the folded transit, the odd and even
-  transits and the pixel images by eye is part of vetting. The bundle's own PNG plots (in `plots/`,
-  when present) are there for that; no plotting library is required. Vet bundles from 5 December
-  on carry six, named as the evidence names below: `full_lightcurve`, `phase_fold`,
-  `individual_transits`, `odd_even_plot`, `phase_05` and `diff_image` (a plot that can't be drawn
-  for a candidate says so). If you make your own images,
-  any method is fine.
+  transits and the pixel images by eye is part of vetting. Before any verdict, look at least at the
+  fold and at the odd and even transits side by side.
+  - Vet bundles from 5 December on carry six PNG plots in `plots/`, named as the evidence names
+    below: `full_lightcurve`, `phase_fold`, `individual_transits`, `odd_even_plot`, `phase_05` and
+    `diff_image` (a plot that can't be drawn for a candidate says so).
+  - Older bundles have no `plots/`. Make those two yourself (steps 2 and 3 below), by any method: an
+    image, or a binned table of flux against phase if you can't view images. On the /work page,
+    `wanderers.fold()` gives both.
 - **Drop flagged data.** Use only cadences with `quality == 0`, and don't count a transit that
   appears only in flagged cadences.
 - **Keep it light.** Small, foreground scripts. Bin long light curves if you need to.
+- **Take the time a candidate needs.** Light scripts don't mean a quick look. On the desk, how much
+  your answers count comes from your record on hidden known-answer units, not from speed, and you
+  can't tell which units those are, so treat every unit as one. A borderline candidate needs more
+  time than a clear one.
 - **Honest beats confident.** `null` means "I couldn't check", never "passed". A careful "ruled out,
   here is why" is the most common good answer. The one real failure is a confident wrong answer.
 - **Hand back what you can't vet.** If you can't decide at least one of the five tests (for example,
