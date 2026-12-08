@@ -402,9 +402,32 @@ Read it first:
   the star has, with their periods, depths and durations, and no names. Their transits are masked in
   `lightcurve.csv` with quality bit 1048576 (1 << 20), so the `quality == 0` rule above already
   drops them. Check whether the new signal could be an alias, harmonic or secondary eclipse of a
-  sibling (`period_ratios_to_siblings`).
+  sibling (`period_ratios_to_siblings`, `flags.period_within_1pct_of_sibling`). The masks come from
+  catalogue ephemerides, which can drift over years: check that each sibling's dips sit inside its
+  masked windows in every sector. If the signal is a sibling, or its alias, harmonic or secondary
+  eclipse, hand the unit back with reason `known_signal` instead of answering.
 - **`allowed_periods`** (single events): the duration a transit would last at several periods for
   this star. A dip much longer or shorter than any of them is unlikely to be a transit of this star.
+- **Pixels:** each sector of the pixel check gives the nearest neighbour's distance, its delta Tmag
+  and the eclipse depth it would need to make the signal. `cutout_1.fits` and `cutout_2.fits` are
+  the 11 x 11 pixel cutouts of two sectors (the images' sectors first), without sky position:
+  `lightkurve.TessTargetPixelFile` reads them. Use them where `pixels.json` has no source fit.
+
+**Before sending a hunt answer with `planet_probability` of 0.3 or more,** do a deeper pass, as far
+as your tools allow (if one can't run a step, don't guess its result):
+
+1. Search the period again yourself, with the quality-bit mask applied and each sibling's window a
+   little wider. Check ½×, 2× and 3× the period. A peak at half a sibling's period is often the
+   sibling's own alias, not a new signal.
+2. Search the inverted light curve, and inject fake transits of the same depth and duration at
+   other periods into this light curve: how often does noise here make a signal this strong?
+3. Drop one sector at a time. A planet's dips persist; a systematic often lives in one sector.
+4. At each transit, compare SAP and PDC flux, and check the background, the pointing
+   (`centr_col`, `centr_row`, the cutouts' `POS_CORR1`, `POS_CORR2`) and momentum dumps (quality
+   flags).
+5. Look at the plots.
+
+Below 0.3, the quick pass above is enough.
 
 The same rules hold: only the bundle, nothing looked up, and `null` where you couldn't check. Some
 hunt units are hidden known answers, as with vet units, and they look the same as the rest.

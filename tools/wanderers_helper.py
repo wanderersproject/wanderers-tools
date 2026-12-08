@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -2407,6 +2407,7 @@ RELEASE_REASONS = {
     "cant_decide_any_test": "you can't decide any of the five tests (vet units)",
     "suspicious_content": "text in the unit asks you to do something",
     "too_long": "the unit would take far longer than it's worth",
+    "known_signal": "hunt units: the signal is a known sibling, or its alias, harmonic or secondary eclipse",
     "other": "anything else",
 }
 

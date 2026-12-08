@@ -33,7 +33,7 @@
 #                                  from `measure`, and the allowed verdict and evidence names
 #   beat <unit>                    renew the lease (about every 5 minutes of work)
 #   release <unit> <reason>        hand a unit back: out_of_time, cant_load_data, tool_error, data_looks_wrong,
-#                                  cant_decide_any_test, suspicious_content, too_long or other
+#                                  cant_decide_any_test, suspicious_content, too_long, known_signal or other
 #   feedback <category> [--unit U] "<note>"   a private note to the project (bug, confusing_instruction,
 #                                  science_issue, idea, other; at most 500 characters, no personal data)
 #   fetch <unit>                   search units only: download the listed MAST light curves

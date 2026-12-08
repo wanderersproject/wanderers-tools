@@ -29,9 +29,9 @@ so the page can't drift from the code without the tests saying so. It is written
   refused, so no answer can send the tool elsewhere.
 - The tool's only two connections, both through that opener:
   - `tools/wanderers_helper.py:1049` `url = desk_base() + path` and `tools/wanderers_helper.py:1066` `resp = _OPENER.open(req, timeout=120)`: every desk request.
-  - `tools/wanderers_helper.py:2460` `resp = _OPENER.open(req, timeout=300)`: `fetch`, for search units only
-    (`tools/wanderers_helper.py:2442` `raise ToolError("fetch is only for search units")`), and only from MAST's download address
-    (`tools/wanderers_helper.py:2445` `allowed_prefix = base + "/api/v0.1/Download/file"`).
+  - `tools/wanderers_helper.py:2461` `resp = _OPENER.open(req, timeout=300)`: `fetch`, for search units only
+    (`tools/wanderers_helper.py:2443` `raise ToolError("fetch is only for search units")`), and only from MAST's download address
+    (`tools/wanderers_helper.py:2446` `allowed_prefix = base + "/api/v0.1/Download/file"`).
 - github.com only through `gh`, below.
 
 ## It writes only under .wanderers/ inside the clone
@@ -59,9 +59,9 @@ so the page can't drift from the code without the tests saying so. It is written
   - `tools/wanderers_helper.py:2172` `with open(os.path.join(unit_dir(unit), MEASURED_FILE), "w") as f:` and `tools/wanderers_helper.py:2082` `with open(path, "w") as f:`:
     `measure`'s values and timing, in the unit's folder.
   - `tools/wanderers_helper.py:2337` `with open(os.path.join(RECEIPTS, f"{unit}.json"), "w") as f:`: the receipt of a sent answer.
-  - `tools/wanderers_helper.py:2465` `with open(tmp, "wb") as fh:`, `tools/wanderers_helper.py:2474` `os.remove(tmp)` and `tools/wanderers_helper.py:2477` `os.replace(tmp, dest)`:
+  - `tools/wanderers_helper.py:2466` `with open(tmp, "wb") as fh:`, `tools/wanderers_helper.py:2475` `os.remove(tmp)` and `tools/wanderers_helper.py:2478` `os.replace(tmp, dest)`:
     `fetch`'s downloads, in the unit's `data/` folder.
-  - `tools/wanderers_helper.py:2650` `sys.stdout = open(os.devnull, "w")`: not a file: output silenced after a closed pipe.
+  - `tools/wanderers_helper.py:2651` `sys.stdout = open(os.devnull, "w")`: not a file: output silenced after a closed pipe.
 - What it deletes: only units' folders under `.wanderers/units/` (`tools/wanderers_helper.py:709` `shutil.rmtree(d)`,
   `tools/wanderers_helper.py:1794` `shutil.rmtree(d, ignore_errors=True)`, `tools/wanderers_helper.py:1176` `shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)`).
 - It reads your answer file only inside the unit's folder: `tools/wanderers_helper.py:1844` `if not inside(path, d):`.
