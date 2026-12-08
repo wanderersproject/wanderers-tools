@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.5.11"
+VERSION = "0.6.0"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -56,8 +56,10 @@ MEMBER_RE = re.compile(r"^(?:plots/)?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # Names Windows treats as devices (CON, NUL.json, ...) and names it would silently change (a trailing dot).
 WINDOWS_RESERVED_RE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\..*)?$", re.IGNORECASE)
 STOP_REASONS = ("lease_expired", "lease_cap_reached", "unit_settled", "unit_withdrawn", "desk_stopped", "not_your_lease")
-KINDS = ("measure", "look", "vet", "hunt", "review", "search")
-OPT_IN_KINDS = ("look", "hunt")  # sent as X-Wanderers-Kinds (the desk's config.js OPT_IN_KINDS)
+KINDS = ("measure", "look", "vet", "hunt", "review", "search", "read", "read_review")
+OPT_IN_KINDS = ("look", "hunt", "read", "read_review")  # sent as X-Wanderers-Kinds (the desk's config.js OPT_IN_KINDS)
+# Read units (tools/READING.md): a passage of a paper, served pinned by sha256, answered with claims pinned to its bytes.
+READ_KINDS = ("read", "read_review")
 # A hunt unit is a vet bundle plus search.json, answered and checked as a vet unit (the desk's config.js ANSWERED_AS).
 ANSWERED_AS = {"hunt": "vet"}
 
@@ -68,7 +70,8 @@ def answer_kind(kind):
 
 
 LEVELS = ("warmup", "solid", "hard", "open")
-MAX_ANSWER_BYTES = {"measure": 4096, "look": 1024, "vet": 32768, "hunt": 32768, "review": 32768, "search": 524288}
+MAX_ANSWER_BYTES = {"measure": 4096, "look": 1024, "vet": 32768, "hunt": 32768, "review": 32768, "search": 524288,
+                    "read": 16384, "read_review": 16384}
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED = 256 * 1024 * 1024
 MAX_MEMBERS = 64
@@ -363,8 +366,11 @@ FOLLOWUP_SETTLES = {
 }
 
 
-def unit_checks(kind, task, doc):
+def unit_checks(kind, task, doc, passage=None):
+    """passage: the unit's passage bytes, for read and read_review answers, already checked against its sha256."""
     kind = answer_kind(kind)
+    if kind in READ_KINDS:
+        return read_checks(kind, task, doc, passage)
     errors = []
     meas = set(measurement_names())
     if kind == "measure":
@@ -450,8 +456,8 @@ def _js_num(x):
     return str(int(x)) if float(x).is_integer() else repr(float(x))
 
 
-def check_document(kind, task, data):
-    """Everything `check` and the desk agree on. Returns a list of error strings."""
+def check_document(kind, task, data, passage=None):
+    """Everything `check` and the desk agree on. Returns a list of error strings. passage: see unit_checks."""
     if len(data) > MAX_ANSWER_BYTES[kind]:
         return [f"answer is larger than {MAX_ANSWER_BYTES[kind]} bytes"]
     try:
@@ -461,7 +467,159 @@ def check_document(kind, task, data):
     errors = validate(kind, doc)
     if errors:
         return errors
-    return unit_checks(kind, task, doc)
+    return unit_checks(kind, task, doc, passage)
+
+
+# ---------------------------------------------------------------- read units (twins of desk/src/read.js)
+
+READ_LICENCES = {
+    "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0/",
+    "CC-BY-SA-4.0": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "CC0-1.0": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "CC-BY-3.0": "https://creativecommons.org/licenses/by/3.0/",
+    "CC-BY-SA-3.0": "https://creativecommons.org/licenses/by-sa/3.0/",
+}
+PASSAGE_FILE = "passage.txt"
+PASSAGE_MAX_BYTES = 16384
+READ_UNITS_OF = {"period": ("d", "h", "yr"), "radius": ("R_earth", "R_jup", "R_sun", "km"), "mass": ("M_earth", "M_jup", "M_sun")}
+_READ_VALUE_KEYS = ("value", "err", "unit", "approx")
+# Whitespace, the same set as read.js (spelled out rather than trusting \s, which differs between the two languages).
+_READ_WS = re.compile("[ \t\n\r\f\v\u00a0\u2000-\u200a\u202f\u205f\u3000]")
+_PASSAGE_BAD = re.compile("[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+
+
+def norm_quote(s):
+    """A quote with minus signs, dashes, $ { } ~, LaTeX spacing and all whitespace evened out (read.js normQuote)."""
+    s = re.sub("[\u2212\u2013]", "-", s)
+    s = re.sub(r"[${}]", "", s)
+    s = re.sub(r"\\[,;:! ]|~", "", s)
+    return _READ_WS.sub("", s)
+
+
+def numbers_in(q):
+    """Every number written in a quote (read.js numbersIn)."""
+    s = norm_quote(q)
+    out = []
+    for m in re.finditer(r"([0-9]+(?:\.[0-9]+)?)(?:\\times|\u00d7|x|\\cdot)10\^?([-+]?[0-9]+)", s):
+        out.append(float(m.group(1)) * 10 ** int(m.group(2)))
+    for m in re.finditer(r"([0-9]+(?:\.[0-9]+)?)[eE]([-+]?[0-9]+)", s):
+        out.append(float(m.group(1)) * 10 ** int(m.group(2)))
+    for m in re.finditer(r"[0-9]+(?:\.[0-9]+)?", s):
+        out.append(float(m.group(0)))
+    for m in re.finditer(r"(?<![0-9.])10\^([-+]?[0-9]+)", s):
+        out.append(10.0 ** int(m.group(1)))
+    return out
+
+
+def has_number(x, quotes):
+    v = abs(x)
+    return any(v == t or (t != 0 and abs(v - t) / t < 1e-9) for q in quotes for t in numbers_in(q))
+
+
+def _span_error(s, passage, where):
+    a, b = s.get("start"), s.get("end")
+    ok = all(isinstance(x, (int, float)) and not isinstance(x, bool) and float(x).is_integer() for x in (a, b))
+    if not ok or not (0 <= a < b <= len(passage)):
+        return f"{where}: start..end is not inside the passage ({len(passage)} bytes)"
+    try:
+        q = s["quote"].encode("utf-8")
+    except (UnicodeEncodeError, AttributeError):
+        q = None
+    if q is None or q != passage[int(a):int(b)]:
+        return f"{where}.quote is not the passage's bytes at start..end (the span helper finds them)"
+    return None
+
+
+def header_ranges(task):
+    """A table's header ranges (read.js headerRanges): the column header rows and each row's label cell."""
+    h = task.get("header")
+    hs = h if isinstance(h, list) else [h] if h else []
+    ok = lambda x: isinstance(x, int) and not isinstance(x, bool)
+    return [r for r in hs if isinstance(r, dict) and ok(r.get("start")) and ok(r.get("end"))]
+
+
+def _read_claim_errors(c, task, passage, where):
+    errors = []
+    if c["field"] == "disposition":
+        if any(k in c for k in _READ_VALUE_KEYS):
+            errors.append(f"{where}: a disposition claim has no value, err, unit or approx")
+        if "disposition" not in c:
+            errors.append(f"{where}: a disposition claim needs a disposition")
+        if c["kind"] not in ("measured", "cited"):
+            errors.append(f"{where}: a disposition's kind is measured or cited")
+    else:
+        if "disposition" in c:
+            errors.append(f"{where}: a value claim has no disposition")
+        if "value" not in c:
+            errors.append(f"{where}: a {c['field']} claim needs a value")
+        if "unit" not in c:
+            errors.append(f"{where}: a {c['field']} claim needs a unit")
+        elif c["unit"] not in READ_UNITS_OF[c["field"]]:
+            errors.append(f"{where}: the unit for {c['field']} is {', '.join(READ_UNITS_OF[c['field']])}")
+    if c["object"].startswith("candidate."):
+        letters = list((task.get("names") or {}).get("letters") or [])
+        if c["object"][10:] not in letters and c["object"][10:] not in ("A", "B", "C"):  # A-C: a labelled companion
+            errors.append(f"{where}.object: {c['object']} is not one of this unit's names (letters: "
+                          f"{', '.join(letters) or 'none'}); use other or unclear")
+    quotes = []
+    for j, sp in enumerate(c["spans"]):
+        e = _span_error(sp, passage, f"{where}.spans[{j}]")
+        if e:
+            errors.append(e)
+        else:
+            quotes.append(sp["quote"])
+    if c["field"] != "disposition" and len(quotes) == len(c["spans"]):
+        nums = ([c["value"]] if "value" in c else []) + list(c.get("err") or [])
+        for x in nums:
+            if not has_number(x, quotes):
+                errors.append(f"{where}: the number {_js_num(x)} is not in its quotes as written")
+        if task.get("passage_kind") == "table":
+            if not any(sp["start"] >= h["start"] and sp["end"] <= h["end"] for h in header_ranges(task) for sp in c["spans"]):
+                errors.append(f"{where}: on a table, one span must be on the row label or column header that gives the "
+                              "quantity and unit")
+    return errors
+
+
+def read_checks(kind, task, doc, passage):
+    """The read checks for a schema-valid answer (read.js readChecks): spans, numbers, objects, table headers."""
+    if not isinstance(passage, (bytes, bytearray)):
+        return ["a read answer is checked against its passage, which is missing"]
+    errors = []
+    if kind == "read":
+        for i, c in enumerate(doc["claims"]):
+            errors += _read_claim_errors(c, task, bytes(passage), f"claims[{i}]")
+    elif kind == "read_review":
+        wanted = [s.get("slot") for s in task.get("slots") or []]
+        given = [v["slot"] for v in doc["verdicts"]]
+        if len(set(given)) != len(given):
+            errors.append("verdicts: each slot may appear once")
+        missing = [x for x in wanted if x not in given]
+        extra = [x for x in given if x not in wanted]
+        if missing:
+            errors.append(f"verdicts: missing slots {', '.join(missing)}")
+        if extra:
+            errors.append(f"verdicts: slots not in this review {', '.join(extra)}")
+        for i, v in enumerate(doc["verdicts"]):
+            for j, sp in enumerate(v.get("spans") or []):
+                e = _span_error(sp, bytes(passage), f"verdicts[{i}].spans[{j}]")
+                if e:
+                    errors.append(e)
+    return errors[:20]
+
+
+def passage_error(data):
+    """A passage as the desk may serve it (read.js passageError): None, or what is wrong with it."""
+    if not isinstance(data, (bytes, bytearray)) or not 1 <= len(data) <= PASSAGE_MAX_BYTES:
+        return "the passage size is out of range"
+    try:
+        text = bytes(data).decode("utf-8")
+    except UnicodeDecodeError:
+        return "the passage is not UTF-8"
+    if unicodedata.normalize("NFC", text) != text:
+        return "the passage is not in NFC form"
+    if _PASSAGE_BAD.search(text):
+        return "the passage holds a control or format character"
+    return None
 
 
 # ---------------------------------------------------------------- local state
@@ -1006,8 +1164,12 @@ def sha256_file(path):
 
 
 def unpack_bundle(unit, info):
-    """Verify the stored archive against the sha256 the desk gave with the unit, then unpack fresh."""
+    """Verify the stored archive against the sha256 the desk gave with the unit, then unpack fresh. A read unit's
+    "bundle" is its passage, kept as passage.txt: verified against the sha256 and checked as a passage, never unpacked."""
     d = unit_dir(unit)
+    if info.get("kind") in READ_KINDS:
+        load_passage(unit, info)
+        return info["bundle"]["sha256"]
     archive = os.path.join(d, "bundle.tar.gz")
     got = sha256_file(archive)
     if got != info["bundle"]["sha256"]:
@@ -1032,9 +1194,28 @@ def download_bundle(unit, info, key):
     update_unit_meta(unit, bundle_bytes=len(content), bundle_s=round(time.monotonic() - t0, 1))
     if headers.get("x-bundle-sha256") != b["sha256"]:
         raise ToolError("the bundle's sha256 header does not match the unit; refused")
-    with open(os.path.join(unit_dir(unit), "bundle.tar.gz"), "wb") as f:
+    name = PASSAGE_FILE if info.get("kind") in READ_KINDS else "bundle.tar.gz"
+    with open(os.path.join(unit_dir(unit), name), "wb") as f:
         f.write(content)
     return unpack_bundle(unit, info)
+
+
+def load_passage(unit, info):
+    """A read unit's passage bytes, read back and checked again every time (its sha256 and form): the files under
+    .wanderers/ are never trusted because this tool wrote them."""
+    path = os.path.join(unit_dir(unit), PASSAGE_FILE)
+    try:
+        with open(path, "rb") as f:
+            data = f.read(PASSAGE_MAX_BYTES + 1)
+    except OSError:
+        raise ToolError("the unit's passage is missing; release the unit with reason tool_error")
+    if hashlib.sha256(data).hexdigest() != (info.get("bundle") or {}).get("sha256"):
+        raise ToolError("the passage does not match its sha256; refused. Release the unit with reason data_looks_wrong.",
+                        "bundle_hash")
+    why = passage_error(data)
+    if why:
+        raise ToolError(f"{why}; refused. Release the unit with reason data_looks_wrong.", "bundle_hash")
+    return data
 
 
 # ---------------------------------------------------------------- answer templates
@@ -1067,6 +1248,19 @@ def template(kind, task):
     if kind == "search":
         return {"stars": [{"tic": int(t), "status": "CHOOSE: ok|no_data|error", "detections": []}
                           for t in task.get("stars", [])]}
+    if kind == "read":
+        c = s["read_claim"]["properties"]
+        return {"claims": [{"object": "CHOOSE: candidate|candidate.<letter>|other|unclear",
+                            "field": f"CHOOSE: {'|'.join(c['field']['enum'])}",
+                            "kind": f"CHOOSE: {'|'.join(c['kind']['enum'])}",
+                            "value": "NUMBER as written (period, radius, mass; leave out for a disposition)",
+                            "err": ["NUMBER plus", "NUMBER minus (or leave err out)"],
+                            "unit": f"CHOOSE: {'|'.join(c['unit']['enum'])}",
+                            "disposition": f"CHOOSE (disposition claims only): {'|'.join(c['disposition']['enum'])}",
+                            "spans": ["PASTE spans from the span helper"]}]}
+    if kind == "read_review":
+        return {"verdicts": [{"slot": sl.get("slot"), "choice": "CHOOSE: a|b|none", "spans": ["PASTE spans, or leave []"]}
+                             for sl in task.get("slots", []) if isinstance(sl, dict)]}
     return {}
 
 
@@ -1295,7 +1489,8 @@ def effective_limit(st):
 # 3 answers or more), else these.
 TYPICAL_MIN_UNITS = 3  # the agent's own times are used from this many sent answers of the kind
 TYPICAL_MARGIN = 1.3  # typical_seconds keeps max(75th percentile, 1.3 x median) in hand for one more unit
-TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "hunt": 180, "review": 180, "search": 1800}
+TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "hunt": 180, "review": 180, "search": 1800, "read": 60,
+                   "read_review": 60}
 TIME_RE = re.compile(r"([0-9]{1,4})(m|min|h)")
 
 
@@ -1460,7 +1655,56 @@ def parse_opts(args, allowed):
     return out
 
 
+def show_read_unit(info):
+    """A read unit (tools/READING.md): the passage, the mention, the names, the source and its licence, each inside its
+    own frame; for a review, the two readers' claims on each disputed slot."""
+    unit = info["id"]
+    task = info.get("task") or {}
+    data = load_passage(unit, info)
+    text = data.decode("utf-8")
+    path = rel(os.path.join(unit_dir(unit), PASSAGE_FILE))
+    say(f"unit {unit}: {info['kind']} ({safe_token(info.get('level'))}, {int(info.get('points', 0))} point(s)). How to read: "
+        "tools/READING.md (read it before your first read unit)")
+    say(f"passage: {path} ({len(data)} bytes, sha256 verified). Offsets are UTF-8 bytes into that file, from 0. Never count "
+        f"them: `{tool_cmd()} span {unit} <exact words>` finds them")
+    framed(f"PASSAGE {unit}", text)
+    m = task.get("mention") or {}
+    if isinstance(m.get("start"), int) and isinstance(m.get("end"), int) and 0 <= m["start"] < m["end"] <= len(data):
+        framed(f"MENTION {unit} (bytes {m['start']}..{m['end']})", data[m["start"]:m["end"]].decode("utf-8", "replace"))
+    hs = header_ranges(task)
+    if task.get("passage_kind") == "table" and hs:
+        say("a table: every value claim needs one span on a row label or the column header, inside bytes "
+            + ", ".join(f"{h['start']}..{h['end']}" for h in hs[:20]))
+    n = task.get("names") or {}
+    framed(f"CANDIDATE {unit} (the candidate is named in the passage as one of; siblings: letters that aren't the TOI's own)",
+           "\n".join(f"{k}: {', '.join(str(x) for x in (n.get(k) or [])) or '-'}"
+                     for k in ("toi", "tic", "hosts", "letters", "siblings")))
+    src = task.get("source") or {}
+    lic = task.get("licence") or {}
+    framed(f"SOURCE {unit}", "\n".join([str(task.get("credit") or ""), f"section: {src.get('section') or '-'}",
+                                         f"{src.get('url') or src.get('ref') or ''}",
+                                         f"licence: {lic.get('id') or '-'} {READ_LICENCES.get(lic.get('id'), '')}"]))
+    if info["kind"] == "read_review":
+        for sl in task.get("slots") or []:
+            if isinstance(sl, dict):
+                framed(f"SLOT {unit} {sl.get('slot')}", json.dumps({"a": sl.get("a"), "b": sl.get("b")}, ensure_ascii=False, indent=1))
+        say("for each slot: which reader's claims the passage supports, a or b, or none, with the exact words as spans")
+    else:
+        say("record every claim the passage itself makes about the candidate (disposition, period, radius, mass); no claims "
+            'is a valid answer: {"claims": []}')
+    tpl = os.path.join(unit_dir(unit), "answer.template.json")
+    say(f"a template that will NOT pass until filled in: {rel(tpl)}. Write the answer with your file tool, not the shell "
+        "(a shell can drop the backslashes LaTeX quotes need)")
+    say(f"write it to {rel(os.path.join(unit_dir(unit), 'answer.json'))}, then: "
+        f"{tool_cmd()} check {unit} {rel(os.path.join(unit_dir(unit), 'answer.json'))}")
+    left = int(info["lease"]["expires_at"]) - int(time.time())
+    say(f"lease ends in {max(left, 0) // 60} min; before each step of work, if ~5 min have passed, run "
+        f"`{tool_cmd()} beat {unit}`")
+
+
 def show_unit(info):
+    if info.get("kind") in READ_KINDS:
+        return show_read_unit(info)
     unit = info["id"]
     d = unit_dir(unit)
     framed(f"UNIT {unit}", json.dumps({"kind": info["kind"], "level": info["level"], "points": info["points"],
@@ -1575,7 +1819,8 @@ def cmd_next(args):
             st["taken_this_limit"] = max(0, int(st.get("taken_this_limit", 0)) - 1)
             save_state(st)
             raise
-        say(f"bundle verified (sha256 {digest[:16]}...) and unpacked to {rel(os.path.join(d, 'bundle'))}/")
+        say(f"passage verified (sha256 {digest[:16]}...): {rel(os.path.join(d, PASSAGE_FILE))}" if info["kind"] in READ_KINDS
+            else f"bundle verified (sha256 {digest[:16]}...) and unpacked to {rel(os.path.join(d, 'bundle'))}/")
     with open(os.path.join(d, "answer.template.json"), "w") as f:
         json.dump(template(info["kind"], info.get("task") or {}), f, indent=1)
     show_unit(info)
@@ -1588,7 +1833,8 @@ def cmd_show(args):
     info = load_unit(args[0])
     if info.get("bundle"):
         digest = unpack_bundle(args[0], info)
-        say(f"bundle re-verified (sha256 {digest[:16]}...) and unpacked fresh")
+        say(f"{'passage' if info['kind'] in READ_KINDS else 'bundle'} re-verified (sha256 {digest[:16]}...)"
+            f"{'' if info['kind'] in READ_KINDS else ' and unpacked fresh'}")
     show_unit(info)
     return EXIT_OK
 
@@ -1643,7 +1889,8 @@ def cmd_check(args, quiet=False):
     unit, path = args
     info = load_unit(unit)
     data = read_answer_file(unit, path)
-    errors = check_document(info["kind"], info.get("task") or {}, data)
+    passage = load_passage(unit, info) if info["kind"] in READ_KINDS else None
+    errors = check_document(info["kind"], info.get("task") or {}, data, passage)
     if errors:
         record_error(unit, "schema_invalid")
         say(f"check FAILED for {unit} ({len(errors)} problem{'s' if len(errors) > 1 else ''}):")
@@ -1654,6 +1901,62 @@ def cmd_check(args, quiet=False):
         return EXIT_ERR
     if not quiet:
         say(f"check passed for {unit}: the answer is valid. Nothing was sent.")
+    return EXIT_OK
+
+
+# Look-alike characters a copied quote may have lost: spaces, dashes and quote marks (pequalnp's span helper).
+_SPAN_SP = "[\\s\u00a0\u2000-\u200b\u202f\u205f\u3000]+"
+_SPAN_DASH = "-\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
+_SPAN_QUOTE = "'\u2018\u2019\u2032"
+_SPAN_DQUOTE = '"\u201c\u201d'
+_SPAN_SHOW = re.compile("[\u00a0\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3000\ufeff]")
+
+
+def find_spans(data, words):
+    """Where exact words are in a passage, as (start, end) UTF-8 byte offsets, and whether look-alike characters (spaces,
+    dashes, quote marks, a backslash a shell collapsed) had to be matched."""
+    w = words.encode("utf-8")
+    at = [(m.start(), m.end()) for m in re.finditer(re.escape(w), data)] if w else []
+    if at or not words.strip():
+        return at, False
+    text = data.decode("utf-8")
+    cls = lambda chars: "[" + "".join(re.escape(c) for c in chars) + "]"
+    parts = []
+    for word in words.split():
+        parts.append("".join(cls(_SPAN_DASH) if ch in _SPAN_DASH else cls(_SPAN_QUOTE) if ch in _SPAN_QUOTE
+                             else cls(_SPAN_DQUOTE) if ch in _SPAN_DQUOTE else "\\\\{1,2}" if ch == "\\" else re.escape(ch)
+                             for ch in word))
+    pat = _SPAN_SP.join(parts)
+    found = [(len(text[:m.start()].encode("utf-8")), len(text[:m.end()].encode("utf-8"))) for m in re.finditer(pat, text)]
+    return found, bool(found)
+
+
+def cmd_span(args):
+    """read units: where exact words are in the passage, as spans to paste into the answer. The words come as arguments,
+    or on standard input when none are given (safer for LaTeX backslashes)."""
+    if len(args) < 1:
+        raise ToolError("usage: span <unit> <exact words>   (or the words on standard input)")
+    unit = args[0]
+    info = load_unit(unit)
+    if info["kind"] not in READ_KINDS:
+        raise ToolError("span is only for read units")
+    data = load_passage(unit, info)
+    words = " ".join(args[1:]) if len(args) > 1 else sys.stdin.read(4096)
+    words = words.rstrip("\r\n")
+    at, loose = find_spans(data, words)
+    if not at:
+        say(f"those exact words are not in the passage of {unit}; copy them from {rel(os.path.join(unit_dir(unit), PASSAGE_FILE))}")
+        return EXIT_ERR
+    if loose:
+        say("matched with the passage's own spaces, dashes or quote marks: paste the quote below exactly as printed")
+    # The quote is the passage's text, so it is shown framed like any desk text; each line between the markers (after
+    # "| ") is one span to paste. Invisible and look-alike spaces are shown as \uXXXX, so a copied quote keeps them.
+    lines = [_SPAN_SHOW.sub(lambda m: "\\u%04x" % ord(m.group(0)),
+                            json.dumps({"start": i, "end": j, "quote": data[i:j].decode("utf-8")}, ensure_ascii=False))
+             for i, j in at[:5]]
+    framed(f"SPANS {unit} (one per line, after the '| ')", "\n".join(lines))
+    if len(at) > 5:
+        say(f"... and {len(at) - 5} more; add words to pick one")
     return EXIT_OK
 
 
@@ -2290,7 +2593,7 @@ def cmd_vet_template(args):
 
 COMMANDS = {
     "setup": cmd_setup, "next": cmd_next, "show": cmd_show, "check": cmd_check, "answer": cmd_answer,
-    "vet-template": cmd_vet_template,
+    "vet-template": cmd_vet_template, "span": cmd_span,
     "beat": cmd_beat, "release": cmd_release, "fetch": cmd_fetch, "link": cmd_link, "name": cmd_name, "me": cmd_me,
     "limit": cmd_limit, "measure": cmd_measure, "key": cmd_key, "feedback": cmd_feedback,
 }

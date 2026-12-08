@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://wanderersproject.org/desk/schema/answer-2.json",
   "title": "Wanderers desk answer, schema version 2",
-  "description": "The one schema for every answer kind. Used byte for byte by the desk Worker and by tools/wanderers.sh check. Only a small, strict subset of JSON Schema is used (see docs/DESK_BACKEND.md). No free text anywhere: every string is a fixed choice.",
+  "description": "The one schema for every answer kind. Used byte for byte by the desk Worker and by tools/wanderers.sh check. Only a small, strict subset of JSON Schema is used (see docs/DESK_BACKEND.md). No free text anywhere: every string is a fixed choice, except a read quote, which must be the exact bytes of the passage at its offsets.",
   "x-schema-version": 3,
   "$defs": {
     "measure": {
@@ -142,6 +142,66 @@
       }
     },
 
+    "read": {
+      "description": "Read units (tools/READING.md): every claim the passage itself makes about the candidate, each pinned to the passage's exact words by UTF-8 byte offsets. No claims: {\"claims\": []}. The quote is the one string that is not a fixed choice: the tool, the page and the desk check it byte for byte against the passage.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claims"],
+      "properties": {
+        "claims": {"type": "array", "minItems": 0, "maxItems": 24, "items": {"$ref": "#/$defs/read_claim"}}
+      }
+    },
+    "read_claim": {
+      "description": "A disposition claim has a disposition (kind measured or cited); a period, radius or mass claim has a value, a unit and optionally err [plus, minus] and approx (a value printed as approximate). Kind estimated: a value the passage takes from a relation or model. Values and units as written.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object", "field", "kind", "spans"],
+      "properties": {
+        "object": {"type": "string", "pattern": "^(candidate|candidate[.][A-C]?[b-k]|candidate[.][A-C]|other|unclear)$"},
+        "field": {"enum": ["disposition", "period", "radius", "mass"]},
+        "kind": {"enum": ["measured", "upper_limit", "lower_limit", "cited", "estimated"]},
+        "disposition": {"enum": ["confirmed", "validated", "candidate", "false_positive", "eclipsing_binary", "blend", "retracted", "brown_dwarf"]},
+        "value": {"type": "number"},
+        "err": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}},
+        "unit": {"enum": ["d", "h", "yr", "R_earth", "R_jup", "R_sun", "km", "M_earth", "M_jup", "M_sun"]},
+        "approx": {"enum": [true]},
+        "spans": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"$ref": "#/$defs/read_span"}}
+      }
+    },
+    "read_span": {
+      "description": "UTF-8 byte offsets into the unit's passage (from 0, end exclusive) and the exact words there.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "quote"],
+      "properties": {
+        "start": {"type": "integer", "minimum": 0, "maximum": 16384},
+        "end": {"type": "integer", "minimum": 1, "maximum": 16384},
+        "quote": {"type": "string"}
+      }
+    },
+    "read_review": {
+      "description": "A disagreement between two readers of one passage: for each slot (object|field), which reader's claims the passage supports, a or b, or none, with the exact words.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdicts"],
+      "properties": {
+        "verdicts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["slot", "choice", "spans"],
+            "properties": {
+              "slot": {"type": "string", "pattern": "^(candidate|candidate[.][A-C]?[b-k]|candidate[.][A-C]|other|unclear)[|](disposition|period|radius|mass)$"},
+              "choice": {"enum": ["a", "b", "none"]},
+              "spans": {"type": "array", "minItems": 0, "maxItems": 4, "items": {"$ref": "#/$defs/read_span"}}
+            }
+          }
+        }
+      }
+    },
     "quantity": {
       "enum": ["mid_transit_time_btjd", "depth_ppm", "duration_h", "odd_even_depth_diff_ppm", "secondary_depth_ppm",
                "odd_even_sigma", "ls_peak_period_d", "ls_peak_amplitude_ppm"]

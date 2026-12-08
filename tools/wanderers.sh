@@ -37,6 +37,8 @@
 #   feedback <category> [--unit U] "<note>"   a private note to the project (bug, confusing_instruction,
 #                                  science_issue, idea, other; at most 500 characters, no personal data)
 #   fetch <unit>                   search units only: download the listed MAST light curves
+#   span <unit> <exact words>      read units only: where the words are in the passage, as spans to paste
+#                                  (UTF-8 byte offsets and the quote); without words, reads them from stdin
 #   link                           link a GitHub account (secret gist); WANDERERS_LINK=off skips it
 #   name show|hide                 show or hide the linked GitHub name instead of the pseudonym
 #   me                             pseudonym, points, held units and recent answers' check states
