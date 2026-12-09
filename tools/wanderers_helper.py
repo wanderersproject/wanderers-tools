@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -653,6 +653,52 @@ def header_ranges(task):
     return [r for r in hs if isinstance(r, dict) and ok(r.get("start")) and ok(r.get("end"))]
 
 
+def table_evidence(task, passage):
+    """Where a table gives its quantities and units (read.js tableEvidence): the header ranges, and in each row that
+    starts with a label cell, its worded cells (a letter and no digit), such as "Planet mass [M_J]" beside a symbol
+    label "$M_p$". Byte ranges with spaces trimmed, as dicts {start, end, header}, in passage order."""
+    out = [{"start": h["start"], "end": h["end"], "header": True} for h in header_ranges(task)]
+    bar = b" | "
+    for h in [e for e in out if (e["start"] == 0 or passage[e["start"] - 1:e["start"]] == b"\n")
+              and passage[e["end"]:e["end"] + 3] == bar]:
+        eol = passage.find(b"\n", h["end"])
+        if eol < 0:
+            eol = len(passage)
+        at = h["end"] + 3
+        while at < eol:
+            nxt = passage.find(bar, at, eol + 2)
+            if nxt < 0 or nxt >= eol:
+                nxt = eol
+            a, b = at, nxt
+            while a < b and passage[a] == 0x20:
+                a += 1
+            while b > a and passage[b - 1] == 0x20:
+                b -= 1
+            cell = passage[a:b]
+            if any(65 <= x <= 90 or 97 <= x <= 122 for x in cell) and not any(48 <= x <= 57 for x in cell):
+                out.append({"start": a, "end": b, "header": False})
+            at = nxt + 3
+    return sorted(out, key=lambda e: (e["start"], e["end"]))
+
+
+def _shows_quantity(sp, ev):
+    return any((e["header"] and sp["start"] >= e["start"] and sp["end"] <= e["end"])
+               or (sp["start"] <= e["start"] and sp["end"] >= e["end"]) for e in ev)
+
+
+def _evidence_words(passage, spans, ev):
+    def line_of(i):
+        return passage.rfind(b"\n", 0, max(i, 0))
+    lines = {line_of(sp["start"]) for sp in spans}
+    near = [e for e in ev if line_of(e["start"]) in lines]
+    pick = (near + [e for e in ev if e["header"] and passage[e["end"]:e["end"] + 3] != b" | " and e not in near])[:4]
+    words = []
+    for e in pick:
+        t = " ".join(passage[e["start"]:e["end"]].decode("utf-8", "replace").split())
+        words.append(json.dumps(t[:57] + "..." if len(t) > 60 else t, ensure_ascii=False))
+    return words
+
+
 def _read_claim_errors(c, task, passage, where):
     errors = []
     if c["field"] == "disposition":
@@ -689,9 +735,12 @@ def _read_claim_errors(c, task, passage, where):
             if not has_number(x, quotes):
                 errors.append(f"{where}: the number {_js_num(x)} is not in its quotes as written")
         if task.get("passage_kind") == "table":
-            if not any(sp["start"] >= h["start"] and sp["end"] <= h["end"] for h in header_ranges(task) for sp in c["spans"]):
-                errors.append(f"{where}: on a table, one span must be on the row label or column header that gives the "
-                              "quantity and unit")
+            ev = table_evidence(task, passage)
+            if not any(_shows_quantity(sp, ev) for sp in c["spans"]):
+                words = _evidence_words(passage, c["spans"], ev)
+                errors.append(f"{where}: on a table, one span must give the quantity and unit: a span on or covering the row "
+                              "label or column header, or covering the worded cell beside the row label"
+                              + (f" (here: {', '.join(words)})" if words else ""))
     return errors
 
 
@@ -1790,10 +1839,14 @@ def show_read_unit(info):
     m = task.get("mention") or {}
     if isinstance(m.get("start"), int) and isinstance(m.get("end"), int) and 0 <= m["start"] < m["end"] <= len(data):
         framed(f"MENTION {unit} (bytes {m['start']}..{m['end']})", data[m["start"]:m["end"]].decode("utf-8", "replace"))
-    hs = header_ranges(task)
-    if task.get("passage_kind") == "table" and hs:
-        say("a table: every value claim needs one span on a row label or the column header, inside bytes "
-            + ", ".join(f"{h['start']}..{h['end']}" for h in hs[:20]))
+    ev = table_evidence(task, data) if task.get("passage_kind") == "table" else []
+    if ev:
+        heads = [e for e in ev if e["header"]][:20]
+        cells = [e for e in ev if not e["header"]][:20]
+        say("a table: every value claim needs one span that gives the quantity and unit: on or covering a row label or "
+            "column header (bytes " + ", ".join(f"{e['start']}..{e['end']}" for e in heads) + ")"
+            + (", or covering a worded cell beside a row label (bytes " + ", ".join(f"{e['start']}..{e['end']}" for e in cells) + ")"
+               if cells else ""))
     n = task.get("names") or {}
     framed(f"CANDIDATE {unit} (the candidate is named in the passage as one of; siblings: letters that aren't the TOI's own)",
            "\n".join(f"{k}: {', '.join(str(x) for x in (n.get(k) or [])) or '-'}"

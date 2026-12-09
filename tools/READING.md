@@ -115,8 +115,10 @@ star's own values.
 
 - Each claim has 1 to 4 spans of the passage's exact words. Every number in the claim (value and err) must appear in
   one of them.
-- **Tables:** every value claim needs one span on the row label or the column header that gives the quantity and its
-  unit, in the same span or a second one. The tool lists the byte ranges they cover.
+- **Tables:** every value claim needs one span that gives the quantity and its unit, in the same span as the value or a
+  second one. That span is on or covers the row label or the column header, or it covers the worded cell beside the row
+  label. For example, in `$M_p$ | Planet mass [M_J] | 0.52 ± 0.03`, the span `Planet mass [M_J] | 0.52 ± 0.03` gives
+  them. The tool lists the byte ranges, and the page highlights them in the passage.
 - Keep spans short: the words that make the claim.
 
 ### Several values, or none
