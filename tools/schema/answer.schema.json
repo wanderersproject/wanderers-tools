@@ -92,41 +92,104 @@
       }
     },
     "search": {
+      "description": "Search units (P2_PREREG_DRAFT.md sections 4 and 9): ref-search's fingerprint record for every star of the unit, as the frozen file writes it (ref_search.run_star, wrapped by search_files). The desk checks form and consistency; acceptance is by our re-run of sealed stars.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["stars"],
+      "required": ["method", "env", "floors", "stars"],
       "properties": {
-        "stars": {
+        "method": { "type": "string", "pattern": "^[ -~]{1,40}$" },
+        "env": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["python", "numpy", "astropy", "os", "ref_search_sha256"],
+          "properties": {
+            "python": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+            "numpy": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+            "astropy": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+            "os": { "type": "string", "pattern": "^[a-z0-9]{1,20}$" },
+            "ref_search_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        },
+        "floors": {
+          "description": "The thresholds ref-search ran at (run_star's snr_min, sde_min, single_snr_min): P2's floors, 7, 7 and 5.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["snr", "sde", "single_snr"],
+          "properties": {
+            "snr": { "type": "number", "minimum": 0, "maximum": 1000 },
+            "sde": { "type": "number", "minimum": 0, "maximum": 1000 },
+            "single_snr": { "type": "number", "minimum": 0, "maximum": 1000 }
+          }
+        },
+        "stars": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/search_star" } }
+      }
+    },
+    "search_star": {
+      "description": "One star's record. status ok: n_points, rms_1h_ppm, n_prewhitened, bls_best, single_best and detections, all present (rms_1h_ppm, bls_best and single_best may be null). no_data or error: none of them (detections, if given, empty); error gives its reason.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tic", "status", "files"],
+      "properties": {
+        "tic": { "type": "integer", "minimum": 1, "maximum": 10000000000 },
+        "status": { "enum": ["ok", "no_data", "error"] },
+        "reason": { "enum": ["unreadable", "too_few_points", "download_failed"] },
+        "files": {
           "type": "array",
-          "minItems": 1,
-          "maxItems": 200,
+          "maxItems": 100,
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["tic", "status", "detections"],
+            "required": ["sector", "sha256"],
             "properties": {
-              "tic": { "type": "integer", "minimum": 1, "maximum": 10000000000 },
-              "status": { "enum": ["ok", "no_data", "error"] },
-              "detections": {
-                "type": "array",
-                "maxItems": 20,
-                "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["type", "period_d", "t0", "duration_h", "depth_ppm", "snr"],
-                  "properties": {
-                    "type": { "enum": ["periodic", "single"] },
-                    "period_d": { "type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1000 },
-                    "t0": { "type": "number", "minimum": 0, "maximum": 100000 },
-                    "duration_h": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
-                    "depth_ppm": { "type": "number", "minimum": 0, "maximum": 1000000 },
-                    "snr": { "type": "number", "minimum": 0, "maximum": 100000 }
-                  }
-                }
-              }
+              "sector": { "type": "integer", "minimum": 1, "maximum": 200 },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
             }
           }
-        }
+        },
+        "n_points": { "type": "integer", "minimum": 0, "maximum": 100000000 },
+        "rms_1h_ppm": { "type": ["integer", "null"], "minimum": 0, "maximum": 1000000 },
+        "n_prewhitened": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "bls_best": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["period_d", "t0", "duration_h", "snr", "sde"],
+          "properties": {
+            "period_d": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+            "t0": { "type": "number", "minimum": 0, "maximum": 100000 },
+            "duration_h": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
+            "snr": { "type": "number", "minimum": -100000, "maximum": 100000 },
+            "sde": { "type": "number", "minimum": -100000, "maximum": 100000 }
+          }
+        },
+        "single_best": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["t0", "duration_h", "snr"],
+          "properties": {
+            "t0": { "type": "number", "minimum": 0, "maximum": 100000 },
+            "duration_h": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
+            "snr": { "type": "number", "minimum": -100000, "maximum": 100000 }
+          }
+        },
+        "detections": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/search_detection" } }
+      }
+    },
+    "search_detection": {
+      "description": "periodic: period_d, sde and n_transits; single: edge_dist_d and no period_d. rank counts 1, 2, ... within each type, in the order ref-search found them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "t0", "duration_h", "depth_ppm", "snr", "rank"],
+      "properties": {
+        "type": { "enum": ["periodic", "single"] },
+        "period_d": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+        "t0": { "type": "number", "minimum": 0, "maximum": 100000 },
+        "duration_h": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
+        "depth_ppm": { "type": "number", "minimum": 0, "maximum": 1000000 },
+        "snr": { "type": "number", "minimum": 0, "maximum": 100000 },
+        "sde": { "type": "number", "minimum": -100000, "maximum": 100000 },
+        "n_transits": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "edge_dist_d": { "type": "number", "minimum": 0, "maximum": 100000 },
+        "rank": { "type": "integer", "minimum": 1, "maximum": 5 }
       }
     },
 

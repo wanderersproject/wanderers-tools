@@ -405,7 +405,10 @@ Read it first:
   sibling (`period_ratios_to_siblings`, `flags.period_within_1pct_of_sibling`). The masks come from
   catalogue ephemerides, which can drift over years: check that each sibling's dips sit inside its
   masked windows in every sector. If the signal is a sibling, or its alias, harmonic or secondary
-  eclipse, hand the unit back with reason `known_signal` instead of answering.
+  eclipse, hand the unit back with reason `known_signal` instead of answering. A periodogram peak
+  (`ls_peak_period_d`) at half, or a whole multiple of, a known sibling's period comes from the
+  sibling or the star, not the candidate: say so, and judge the candidate on its own transits. That
+  peak alone is not a reason for `known_signal`.
 - **`allowed_periods`** (single events): the duration a transit would last at several periods for
   this star. A dip much longer or shorter than any of them is unlikely to be a transit of this star.
 - **Pixels:** each sector of the pixel check gives the nearest neighbour's distance, its delta Tmag

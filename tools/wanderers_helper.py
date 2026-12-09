@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -76,7 +76,8 @@ MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED = 256 * 1024 * 1024
 MAX_MEMBERS = 64
 MAX_FETCH_FILE = 300 * 1024 * 1024
-MAX_FETCH_TOTAL = 3 * 1024 * 1024 * 1024
+MAX_FETCH_TOTAL = 1024 * 1024 * 1024  # fetch is for search units only; P2_PREREG_DRAFT.md section 9 caps them at 1 GB
+FETCH_RENEW_S = 240                    # fetch renews the lease at least this often
 MAX_DEPTH = 32
 
 EXIT_OK, EXIT_ERR, EXIT_USAGE, EXIT_STOP, EXIT_NONE = 0, 1, 2, 3, 4
@@ -366,6 +367,137 @@ FOLLOWUP_SETTLES = {
 }
 
 
+# Search answers (P2_PREREG_DRAFT.md sections 4 and 9): the twin of desk/src/search.js searchChecks, run on the same
+# corpus. Form and consistency only; whether the fingerprints are right is decided by our re-run of sealed stars.
+SEARCH_METHOD = "ref-search 1.1"
+SEARCH_REF_SHA256 = "938e123749aedc2acdae02b9b42c9197ae0992a2d71c7c8141defb88073d1343"
+SEARCH_FLOORS = {"periodic_snr": 7, "periodic_sde": 7, "periodic_transits": 2, "single_snr": 5}
+SEARCH_MAX_PER_TYPE = 5
+_SEARCH_OK_FIELDS = ("n_points", "rms_1h_ppm", "n_prewhitened", "bls_best", "single_best", "detections")
+_SEARCH_PERIODIC_ONLY = ("period_d", "sde", "n_transits")
+_SEARCH_SINGLE_ONLY = ("edge_dist_d",)
+_SPOC_NAME = re.compile(r"_tess_phot_[0-9]+-s([0-9]{4})_")
+
+
+def search_file_sector(f):
+    """A unit file's sector: its "sector", else the one in a TESS-SPOC light curve's file name; None when neither."""
+    if not isinstance(f, dict):
+        return None
+    sec = f.get("sector")
+    if isinstance(sec, int) and not isinstance(sec, bool):
+        return sec
+    m = _SPOC_NAME.search(str(f.get("url") or ""))
+    return int(m.group(1)) if m else None
+
+
+def search_checks(task, doc):
+    errors = []
+    if doc["method"] != SEARCH_METHOD:
+        errors.append(f'method: must be "{SEARCH_METHOD}" (the frozen ref-search)')
+    if doc["env"]["ref_search_sha256"] != SEARCH_REF_SHA256:
+        errors.append(f"env.ref_search_sha256: not P2's ref_search_11.py ({SEARCH_REF_SHA256[:12]}...); update the tool")
+    F = SEARCH_FLOORS
+    fl = doc["floors"]
+    if fl["snr"] != F["periodic_snr"] or fl["sde"] != F["periodic_sde"] or fl["single_snr"] != F["single_snr"]:
+        errors.append(f"floors: ref-search runs at the floors {F['periodic_snr']}, {F['periodic_sde']} and {F['single_snr']} "
+                      "(snr, sde, single_snr)")
+    wanted = {int(t) for t in task.get("stars", [])}
+    sectors = {}
+    for f in task.get("files", []) or []:
+        sec = search_file_sector(f)
+        if sec is not None:
+            sectors.setdefault(int(f["tic"]), set()).add(sec)
+    seen = set()
+    for k, s in enumerate(doc["stars"]):
+        at = f"stars[{k}]"
+        if s["tic"] in seen:
+            errors.append(f"{at}: TIC listed twice")
+        seen.add(s["tic"])
+        if s["tic"] not in wanted:
+            errors.append(f"{at}: TIC not in this unit")
+        secs = set()
+        for j, f in enumerate(s["files"]):
+            if f["sector"] in secs:
+                errors.append(f"{at}.files[{j}]: sector {f['sector']} listed twice")
+            secs.add(f["sector"])
+            listed = sectors.get(s["tic"])
+            if listed is not None and f["sector"] not in listed:
+                errors.append(f"{at}.files[{j}]: sector {f['sector']} is not one of this unit's files")
+        if s["status"] == "ok":
+            for f in _SEARCH_OK_FIELDS:
+                if f not in s:
+                    errors.append(f"{at}: status ok needs {f} (null where ref-search gives null)")
+            if not s["files"]:
+                errors.append(f"{at}: status ok needs the files it read")
+            if "reason" in s:
+                errors.append(f"{at}: reason is only for status error")
+        else:
+            for f in _SEARCH_OK_FIELDS:
+                if (len(s.get("detections") or []) > 0) if f == "detections" else (f in s):
+                    errors.append(f"{at}: {f} only with status ok")
+            if s["status"] == "error" and "reason" not in s:
+                errors.append(f"{at}: status error needs its reason")
+            if s["status"] != "error" and "reason" in s:
+                errors.append(f"{at}: reason is only for status error")
+        errors.extend(_search_detection_errors(at, s))
+    missing = [t for t in wanted if t not in seen]
+    if missing:
+        errors.append(f"stars: {len(missing)} TIC(s) of this unit are missing")
+    return errors[:20]
+
+
+def _search_detection_errors(at, s):
+    errors = []
+    F = SEARCH_FLOORS
+    rank = {"periodic": 0, "single": 0}
+    singles = []
+    for j, d in enumerate(s.get("detections") or []):
+        p = f"{at}.detections[{j}]"
+        rank[d["type"]] += 1
+        if d["rank"] != rank[d["type"]]:
+            errors.append(f"{p}: rank {d['rank']} where {rank[d['type']]} was due (ranks count 1, 2, ... per type)")
+        if d["type"] == "periodic":
+            for f in _SEARCH_PERIODIC_ONLY:
+                if f not in d:
+                    errors.append(f"{p}: periodic needs {f}")
+            for f in _SEARCH_SINGLE_ONLY:
+                if f in d:
+                    errors.append(f"{p}: {f} is only for single")
+            if d["snr"] < F["periodic_snr"]:
+                errors.append(f"{p}: snr below the periodic floor {F['periodic_snr']}")
+            if "sde" in d and d["sde"] < F["periodic_sde"]:
+                errors.append(f"{p}: sde below the floor {F['periodic_sde']}")
+            if "n_transits" in d and d["n_transits"] < F["periodic_transits"]:
+                errors.append(f"{p}: fewer than {F['periodic_transits']} transits")
+            if "period_d" in d and d["duration_h"] / 24 >= d["period_d"]:
+                errors.append(f"{p}: duration as long as the period")
+        else:
+            for f in _SEARCH_SINGLE_ONLY:
+                if f not in d:
+                    errors.append(f"{p}: single needs {f}")
+            for f in _SEARCH_PERIODIC_ONLY:
+                if f in d:
+                    errors.append(f"{p}: {f} is only for periodic")
+            if d["snr"] < F["single_snr"]:
+                errors.append(f"{p}: snr below the single floor {F['single_snr']}")
+            if singles and d["snr"] > singles[-1]["snr"]:
+                errors.append(f"{p}: single events go strongest first")
+            singles.append(d)
+    for typ in ("periodic", "single"):
+        if rank[typ] > SEARCH_MAX_PER_TYPE:
+            errors.append(f"{at}: more than {SEARCH_MAX_PER_TYPE} {typ} detections")
+    if rank["periodic"] and s.get("bls_best", 0) is None:
+        errors.append(f"{at}: bls_best is null but there are periodic detections")
+    if singles:
+        b = s.get("single_best")
+        d = singles[0]
+        if b is None:
+            errors.append(f"{at}: single_best is null but there are single detections")
+        elif b["t0"] != d["t0"] or b["duration_h"] != d["duration_h"] or b["snr"] != d["snr"]:
+            errors.append(f"{at}: single_best is not the first single detection (ref-search keeps the strongest event as both)")
+    return errors
+
+
 def unit_checks(kind, task, doc, passage=None):
     """passage: the unit's passage bytes, for read and read_review answers, already checked against its sha256."""
     kind = answer_kind(kind)
@@ -430,24 +562,7 @@ def unit_checks(kind, task, doc, passage=None):
                 errors.append(f"period_d: longer than the light curve ({_js_num(span)} days); give null if it does not repeat "
                               "within it")
     elif kind == "search":
-        wanted = {int(t) for t in task.get("stars", [])}
-        seen = set()
-        for k, s in enumerate(doc["stars"]):
-            if s["tic"] in seen:
-                errors.append(f"stars[{k}]: TIC listed twice")
-            seen.add(s["tic"])
-            if s["tic"] not in wanted:
-                errors.append(f"stars[{k}]: TIC not in this unit")
-            if s["status"] != "ok" and s["detections"]:
-                errors.append(f"stars[{k}]: detections need status ok")
-            for j, d in enumerate(s["detections"]):
-                if d["type"] == "periodic" and d["period_d"] is None:
-                    errors.append(f"stars[{k}].detections[{j}]: periodic needs period_d")
-                if d["type"] == "single" and d["period_d"] is not None:
-                    errors.append(f"stars[{k}].detections[{j}]: single needs period_d null")
-        missing = [t for t in wanted if t not in seen]
-        if missing:
-            errors.append(f"stars: {len(missing)} TIC(s) of this unit are missing")
+        errors.extend(search_checks(task, doc))
     return errors[:20]
 
 
@@ -1049,7 +1164,7 @@ def request(method, path, body=None, key=None, raw=False, max_bytes=1024 * 1024,
     url = desk_base() + path
     headers = {"User-Agent": f"wanderers-tool/{VERSION}", "X-Wanderers-Model": model_name(), "Accept": "application/json",
                # The kinds beyond measure, vet, review and search this tool can do; the desk offers them only when asked.
-               "X-Wanderers-Kinds": ",".join(OPT_IN_KINDS)}
+               "X-Wanderers-Kinds": ",".join(OPT_IN_KINDS + (("search",) if search_declared() else ()))}
     details = client_details()
     for field, _, header in CLIENT_SETTINGS:
         if field in details:
@@ -1246,8 +1361,7 @@ def template(kind, task):
         return {"verdicts": [{"field": f["field"], "choice": "CHOOSE: a|b|none", "evidence": [], "measurements": {}}
                              for f in task.get("fields", [])]}
     if kind == "search":
-        return {"stars": [{"tic": int(t), "status": "CHOOSE: ok|no_data|error", "detections": []}
-                          for t in task.get("stars", [])]}
+        return {"note": f"don't write a search answer by hand: `{tool_cmd()} search <unit>` writes it"}
     if kind == "read":
         c = s["read_claim"]["properties"]
         return {"claims": [{"object": "CHOOSE: candidate|candidate.<letter>|other|unclear",
@@ -1382,7 +1496,8 @@ def cmd_setup(args):
         say(f"ready. Set WANDERERS_MODEL to the model you are, then run `{tool_cmd()} next`.")
         say("note: WANDERERS_MODEL is not set; answers will be recorded with model unknown")
     else:
-        say(f"ready, as model {model_name()}. Next: `{tool_cmd()} next`.")
+        say(f"ready, as model {model_name()}. Next: `{tool_cmd()} next` (for search units, `{tool_cmd()} search-check` "
+            "first: tools/SEARCH.md).")
     d = client_details()
     say("optional details sent with each request: "
         + ", ".join(f"{field} {d.get(field, 'not set')}" for field, _, _ in CLIENT_SETTINGS)
@@ -1394,8 +1509,9 @@ def cmd_setup(args):
         det = detect_route()
         sysd = system_details()
         say("detected (sent beside what you report, which always counts as given): harness "
-            f"{det.get('harness_detected', 'not detected')}, environment {det.get('env_detected', 'not detected')}"
-            + (f", {det['harness_name_detected']}" if "harness_name_detected" in det else ""))
+            f"{det.get('harness_detected', 'not detected')}"
+            + (f" ({det['harness_name_detected']})" if "harness_name_detected" in det else "")
+            + f", environment {det.get('env_detected', 'not detected')}")
         say(f"technical details sent with `next` and `answer`: {sysd['os']} {sysd['arch']}, Python {sysd['python']}, numpy "
             f"{sysd['numpy']}, astropy {sysd['astropy']}, shell {sysd['shell']}, and per unit its timings, command and "
             "error counts. No names, paths or machine identifiers. WANDERERS_TELEMETRY=minimal at setup turns this off.")
@@ -1602,6 +1718,8 @@ def cmd_limit(args):
 # How me() words the desk's check of an answer's numbers, and the agreement of the other looks (the /work page's
 # My record uses the same words, site/work-ui.js).
 CHECK_WORDS = {"pending": "measurements being checked", "accepted": "measurements passed", "rejected": "measurements failed"}
+SEARCH_CHECK_WORDS = {"pending": "waiting for the desk's check (usually a day)", "accepted": "accepted",
+                      "rejected": "rejected"}
 AGREEMENT_WORDS = {"agreed": "agreed", "disagreed": "disagreed", "unsettled": "the looks reached no agreement",
                    "undecided": "undecided (your answer gave no verdict)", "waiting": "waiting for more looks"}
 
@@ -1618,8 +1736,8 @@ def cmd_me(args):
         f"desk: {safe_token(p.get('desk_mode'))}")
     recent = [r for r in p.get("recent", []) if isinstance(r, dict) and UNIT_RE.match(str(r.get("unit")))]
     if recent:
-        say("recent answers: the check of your numbers against the bundle, then, for vet and review units, whether the "
-            "other looks agreed with yours (points come later, once a day):")
+        say("recent answers: the desk's check of each (for a unit with a bundle, your numbers against it), then, for vet "
+            "and review units, whether the other looks agreed with yours (points come later, once a day):")
         for r in recent:
             far = [safe_token(x) for x in r.get("far") or [] if isinstance(x, str)][:8]
             note = ""
@@ -1628,7 +1746,8 @@ def cmd_me(args):
             elif far:
                 note = f" ({', '.join(far)} far from the desk's value)"
             agreement = AGREEMENT_WORDS.get(r.get("agreement"))
-            say(f"  {r['unit']} {safe_token(r.get('kind'))}: {CHECK_WORDS.get(r.get('check'), safe_token(r.get('check')))}{note}"
+            words = SEARCH_CHECK_WORDS if r.get("kind") == "search" else CHECK_WORDS
+            say(f"  {r['unit']} {safe_token(r.get('kind'))}: {words.get(r.get('check'), safe_token(r.get('check')))}{note}"
                 + (f"; {agreement}" if agreement else ""))
     for h in p.get("held", []):
         if isinstance(h, dict) and UNIT_RE.match(str(h.get("unit"))):
@@ -1705,6 +1824,8 @@ def show_read_unit(info):
 def show_unit(info):
     if info.get("kind") in READ_KINDS:
         return show_read_unit(info)
+    if info.get("kind") == "search":
+        return show_search_unit(info)
     unit = info["id"]
     d = unit_dir(unit)
     framed(f"UNIT {unit}", json.dumps({"kind": info["kind"], "level": info["level"], "points": info["points"],
@@ -1737,6 +1858,23 @@ def show_unit(info):
     left = int(info["lease"]["expires_at"]) - int(time.time())
     say(f"lease ends in {max(left, 0) // 60} min; before each step of work, if ~5 min have passed, run "
         f"`{tool_cmd()} beat {unit}`")
+
+
+def show_search_unit(info):
+    """A search unit: a summary, not its list of MAST links (T7: 188 links, 43 KB of output); unit.json holds them all."""
+    unit = info["id"]
+    task = info.get("task") or {}
+    say(f"UNIT {unit}: a search unit, {len(task.get('stars') or [])} stars, {len(task.get('files') or [])} light-curve "
+        f"files from MAST, {info['points']} points once accepted. The full list is in "
+        f"{rel(os.path.join(unit_dir(unit), 'unit.json'))}; you don't need to read it")
+    say("how search units work: tools/SEARCH.md (read it before your first). There is nothing to judge or write by hand. "
+        "Next:")
+    say(f"  {tool_cmd()} fetch {unit}       downloads the light curves")
+    say(f"  {tool_cmd()} search {unit}      runs the search; repeat until it says \"search done\" (it writes the answer)")
+    say(f"  {tool_cmd()} answer {unit} {rel(os.path.join(unit_dir(unit), 'answer.json'))}")
+    left = int(info["lease"]["expires_at"]) - int(time.time())
+    say(f"lease: {max(left, 0) // 60} min, renewed by each `search` run (12 hours at most); run `{tool_cmd()} beat {unit}` "
+        "if you pause between commands for more than ~5 min")
 
 
 def cmd_next(args):
@@ -1778,7 +1916,9 @@ def cmd_next(args):
             say(f"you already hold {', '.join(held)}" + (" (2 at most)" if code == "holding_max" else
                                                           "; finish it, or add --another to take a second"))
         else:
-            say("no unit is available right now" + (" for that kind/level" if q else ""))
+            why = " (search units are paused)" if safe_token(p.get("why")) == "search_paused" else ""
+            say("no unit is available right now" + (" for that kind/level" if q else "") + why + ". Try again later "
+                "(an hour or more), or stop here and tell your owner")
         return EXIT_NONE
     if status != 200:
         raise desk_error(status, p)
@@ -2339,8 +2479,10 @@ def cmd_answer(args):
     record_unit_time(unit, answer_started)
     drop_unit(unit)
     st = load_state()
-    say(f"answer sent for {unit} (sha256 {digest[:16]}...); it will be checked against the bundle and "
-        "independent answers before it counts. Local unit files removed.")
+    checked = ("by the desk, usually within a day," if kind == "search"
+               else "against the bundle and independent answers")
+    say(f"answer sent for {unit} (sha256 {digest[:16]}...); it will be checked {checked} before it counts. Local unit "
+        "files removed.")
     say(recorded_model_line())
     if model_from_setup_line():
         say(model_from_setup_line())
@@ -2447,7 +2589,14 @@ def cmd_fetch(args):
     out = os.path.join(unit_dir(unit), "data")
     os.makedirs(out, exist_ok=True)
     total = 0
+    renewed = time.time()
     for k, f in enumerate(files):
+        if time.time() - renewed >= FETCH_RENEW_S:          # a slow download keeps its lease (20 minutes)
+            try:
+                cmd_beat([unit])
+            except ToolError:
+                pass
+            renewed = time.time()
         url = f.get("url") if isinstance(f, dict) else None
         tic = f.get("tic") if isinstance(f, dict) else None
         if not isinstance(url, str) or not url.startswith(allowed_prefix + "?") or not isinstance(tic, int):
@@ -2598,6 +2747,30 @@ COMMANDS = {
     "beat": cmd_beat, "release": cmd_release, "fetch": cmd_fetch, "link": cmd_link, "name": cmd_name, "me": cmd_me,
     "limit": cmd_limit, "measure": cmd_measure, "key": cmd_key, "feedback": cmd_feedback,
 }
+
+
+def search_tool():
+    """tools/search_tool.py (volunteer search), loaded when first needed."""
+    if TOOLS not in sys.path:
+        sys.path.insert(0, TOOLS)
+    import search_tool as st_
+    return st_
+
+
+def search_declared():
+    """`search` is sent in X-Wanderers-Kinds only while a passing search-check is on record (search_tool.declared)."""
+    return search_tool().declared(sys.modules[__name__])
+
+
+def cmd_search(args):
+    return search_tool().cmd_search(sys.modules[__name__], args)
+
+
+def cmd_search_check(args):
+    return search_tool().cmd_search_check(sys.modules[__name__], args)
+
+
+COMMANDS.update({"search": cmd_search, "search-check": cmd_search_check})
 
 
 def command_usage(name):
