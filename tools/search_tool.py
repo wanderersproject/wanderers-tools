@@ -26,7 +26,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 HERE = os.path.dirname(os.path.abspath(__file__))
 REF_FILE = os.path.join(HERE, "search", "ref_search_11.py")
 METHOD = "ref-search 1.1"
-REF_SHA256 = "938e123749aedc2acdae02b9b42c9197ae0992a2d71c7c8141defb88073d1343"   # LF bytes: ref-search 1.1, P2's (ref_search_11.py)
+REF_SHA256 = "96060935992bfbd71287084d4cd47af80fa7dce43fd39cb14e5e826ce88300ac"   # LF bytes: ref-search 1.1, P2's (ref_search_11.py)
 FLOORS = {"snr": 7.0, "sde": 7.0, "single_snr": 5.0}
 PINS = {"numpy": ((2, 4, 0), (2, 6, 0)), "astropy": ((8, 0, 3), (8, 0, 4))}         # [from, to); T4 confirms them
 PYTHON_MIN = (3, 10)

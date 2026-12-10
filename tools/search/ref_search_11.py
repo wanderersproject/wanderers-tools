@@ -9,6 +9,10 @@ cover. Before, 30-minute data filled a third of each window, so no window was ev
 periodic SNR and no single events (T0). Where every point covers 1 cell, ref-search 1's code runs unchanged, so its
 records on 10-minute and 200-second data are byte-identical (test_ref_search_11.py).
 
+One fix (9 December 2026, before P2's freeze): a periodic peak whose box holds no point counts as no peak (SNR 0), and
+the next is taken (box_has_points). astropy's BLS can put a box's edge exactly on the data; compute_stats then found no
+point in transit and raised, so the star had no record (one T1 injection). Only runs that raised change.
+
 ref-search 1, as it was:
 
 One module, used by our engine (search.py, the hunt test jobs) and later by volunteers' tools, so there is never a
@@ -434,6 +438,14 @@ def cover_of(sec, cover):
     return np.array([float(cover.get(int(x), 1)) for x in sec])
 
 
+def box_has_points(t, P, D, T0):
+    """Whether any point lies in the box, by astropy's own test in BoxLeastSquares.compute_stats (times as passed to
+    it). astropy's power can put a box's edge exactly on the data, counting those points; compute_stats does not, and
+    with no point in transit it raises. 9 December 2026: such a peak counts as no peak, so only runs that raised change."""
+    hp = 0.5 * P
+    return bool(np.any(np.abs((t - T0 + hp) % P - hp) < 0.5 * D))
+
+
 def periodic_search(track, rho, snr_min=SNR_MIN, sde_min=SDE_MIN, max_det=MAX_DETECTIONS, cover=None):
     """-> (bls_best, detections, sequence). bls_best is the first iteration's top peak, whatever its strength.
     sequence lists every iteration's top peak in order as (kind, snr, sde), kind "det", "skip" (one transit, masked
@@ -482,14 +494,20 @@ def periodic_search(track, rho, snr_min=SNR_MIN, sde_min=SDE_MIN, max_det=MAX_DE
             dep_.append(depth)
         P_, S_, D_, T_, dep_, J_ = (np.concatenate(x) for x in (P_, S_, D_, T_, dep_, J_))
         S_ = np.nan_to_num(S_, nan=0.0)
-        _, sde = sde_of(S_)
         i = int(np.argmax(S_))
+        while S_[i] > 0 and not box_has_points(tt, P_[i], D_[i], T_[i]):
+            S_[i] = 0.0                                      # no point in its box: no peak (9 December 2026)
+            i = int(np.argmax(S_))
+        _, sde = sde_of(S_)
         P, D, T0 = float(P_[i]), float(D_[i]), float(T_[i])
-        st = bls.compute_stats(P, D, T0)
-        n_data = int(np.sum(np.asarray(st["per_transit_count"]) > 0))
-        ll = np.nan_to_num(np.asarray(st["per_transit_log_likelihood"], float), nan=0.0)
-        pos = ll[ll > 0]
-        dominated = bool(pos.size and pos.max() > DOMINATED_FRAC * pos.sum())
+        if box_has_points(tt, P, D, T0):
+            st = bls.compute_stats(P, D, T0)
+            n_data = int(np.sum(np.asarray(st["per_transit_count"]) > 0))
+            ll = np.nan_to_num(np.asarray(st["per_transit_log_likelihood"], float), nan=0.0)
+            pos = ll[ll > 0]
+            dominated = bool(pos.size and pos.max() > DOMINATED_FRAC * pos.sum())
+        else:
+            n_data, dominated = 0, False                     # every SNR is 0 and its box is empty: a stop
         T0 = float(T0 + np.round((t_mid - T0) / P) * P)      # the transit nearest the middle of the data
         cand = {"period_d": round(P, 6), "t0": round(T0, 4), "duration_h": float(all_durs[J_[i]]),
                 "depth_ppm": int(round(dep_[i] * 1e6)), "snr": round(float(S_[i]), 2), "sde": round(sde, 2),

@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -370,7 +370,7 @@ FOLLOWUP_SETTLES = {
 # Search answers (P2_PREREG_DRAFT.md sections 4 and 9): the twin of desk/src/search.js searchChecks, run on the same
 # corpus. Form and consistency only; whether the fingerprints are right is decided by our re-run of sealed stars.
 SEARCH_METHOD = "ref-search 1.1"
-SEARCH_REF_SHA256 = "938e123749aedc2acdae02b9b42c9197ae0992a2d71c7c8141defb88073d1343"
+SEARCH_REF_SHA256 = "96060935992bfbd71287084d4cd47af80fa7dce43fd39cb14e5e826ce88300ac"
 SEARCH_FLOORS = {"periodic_snr": 7, "periodic_sde": 7, "periodic_transits": 2, "single_snr": 5}
 SEARCH_MAX_PER_TYPE = 5
 _SEARCH_OK_FIELDS = ("n_points", "rms_1h_ppm", "n_prewhitened", "bls_best", "single_best", "detections")

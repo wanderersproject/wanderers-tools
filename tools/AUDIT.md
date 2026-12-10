@@ -21,9 +21,9 @@ so the page can't drift from the code without the tests saying so. It is written
   It runs P2's ref-search 1.1 shipped beside it (`tools/search_tool.py:27` `REF_FILE = os.path.join(HERE, "search", "ref_search_11.py")`),
   after checking its sha256 (`tools/search_tool.py:130` `if lf_sha256(REF_FILE) != REF_SHA256:`), loaded by path
   (`tools/search_tool.py:132` `spec = importlib.util.spec_from_file_location("wanderers_ref_search", REF_FILE)`).
-  `tools/search/ref_search_11.py` imports numpy, astropy (`tools/search/ref_search_11.py:54` `from astropy.io import fits`,
-  `tools/search/ref_search_11.py:55` `from astropy.timeseries import BoxLeastSquares, LombScargle`) and the standard library,
-  opens no connection, and reads only the unit's fetched files (`tools/search/ref_search_11.py:102` `with fits.open(path, memmap=False) as h:`).
+  `tools/search/ref_search_11.py` imports numpy, astropy (`tools/search/ref_search_11.py:58` `from astropy.io import fits`,
+  `tools/search/ref_search_11.py:59` `from astropy.timeseries import BoxLeastSquares, LombScargle`) and the standard library,
+  opens no connection, and reads only the unit's fetched files (`tools/search/ref_search_11.py:106` `with fits.open(path, memmap=False) as h:`).
 
 ## It talks only to wanderersproject.org, mast.stsci.edu (search units only) and github.com
 
