@@ -415,6 +415,10 @@ Read it first:
   and the eclipse depth it would need to make the signal. `cutout_1.fits` and `cutout_2.fits` are
   the 11 x 11 pixel cutouts of two sectors (the images' sectors first), without sky position:
   `lightkurve.TessTargetPixelFile` reads them. Use them where `pixels.json` has no source fit.
+- **Error columns:** in every hunt unit, both error columns are smoothed noise levels, made from the
+  flux. `lightcurve.csv`'s `flux_err` is one value per segment, the segment's median. The cutouts'
+  `FLUX_ERR` is each pixel's noise level fitted to its own `FLUX`. Neither carries information the
+  flux doesn't, so judge the noise from the flux's own scatter.
 
 **Before sending a hunt answer with `planet_probability` of 0.3 or more,** do a deeper pass, as far
 as your tools allow (if one can't run a step, don't guess its result):
