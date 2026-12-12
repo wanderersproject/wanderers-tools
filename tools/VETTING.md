@@ -54,6 +54,8 @@ instrumental or noise false alarms. Decide which, using only the bundle.
   - **The ephemeris may already be refitted.** `period_days`, `epoch_btjd` and `duration_hours`
     have been refitted to the light curve where that clearly strengthened the signal.
     - `ephemeris.refit_status` says whether the refit was used, and if not, why.
+    - `ephemeris.refit_*` fields are diagnostics. Use them only through the top-level values, which
+      already include the refit when `refit_status` says used.
     - `ephemeris` also gives the catalogue values and how far apart the two ephemerides are at the
       end of the data.
     - Check them anyway: a refit can lock onto noise.

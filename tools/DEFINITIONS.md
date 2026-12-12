@@ -25,6 +25,8 @@ divided by its median flux.
   dip), reference epoch `T0` (`epoch_btjd`) and duration `D` (`duration_hours`). These are the values
   after any refit (`ephemeris.refit_status`). Use them, not the catalogue values, and not
   `measured.duration_hours`.
+- **`ephemeris.refit_*` fields are diagnostics.** Use them only through the top-level values, which
+  already include the refit when `refit_status` says used.
 - Transit `n` is centred at `T0 + n·P`, and `n = 0` is even.
 
 **Errors** start as white-noise errors: the scatter of the points in each window, combined by
