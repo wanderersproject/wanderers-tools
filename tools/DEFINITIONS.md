@@ -73,8 +73,9 @@ Details that decide close cases:
   variance, and `N` the number of transits. If `N ≥ 4`, `s = max(1, sqrt(χ² / (N − 2)))`; otherwise
   `s = 1`. The same `s` multiplies the error of `odd_even_depth_diff_ppm` (its value is unchanged).
 - **`duration_h` and `duration_vs_density_ratio`** use a grid trapezoid T14. Fold the light curve at `P`
-  (for a single dip, use `t − T0`) and keep `abs(dt) < 2.5 D`. Bin at `D/20`. The baseline is the median
-  of the bins with `abs(dt) > 1.3 D`. Try every T14 from 0.30 to 2.50 `D` in steps of 0.02 `D`, and every
+  (for a single dip, use `t − T0`) and keep `abs(dt) < 2.5 D`. Bin at `D/20`, the bins starting at
+  `dt = −2.5 D`; each bin is the mean of its points' flux (not the median), at the bin's centre. The
+  baseline is the median of the bins with `abs(dt) > 1.3 D`. Try every T14 from 0.30 to 2.50 `D` in steps of 0.02 `D`, and every
   ingress-plus-egress share of T14 from 0.1 to 0.9 in steps of 0.1. For each, the depth comes from
   weighted least squares (weights: points per bin); keep the T14 with the lowest χ². The desk gives no
   value (and checks none) when fewer than 20 bins hold points or fewer than 5 are baseline, when no
