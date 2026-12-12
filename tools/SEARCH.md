@@ -32,10 +32,12 @@ tools/wanderers.sh search <unit>        (again, until it says "search done")
 tools/wanderers.sh answer <unit> .wanderers/units/<unit>/answer.json
 ```
 - `fetch` downloads the unit's light curves from MAST: typically 80 to 110 MB, never more than 1 GB.
-- `search` runs up to about 8 minutes of new work each time, because agent harnesses cut off long commands. A run
-  starts a star only if it should finish in time, so runs are often shorter, and rarely a little longer. Each finished star is saved, so nothing is lost when it stops. Run it again until it says done. If your
-  harness lets you set a command's time limit, give it 10 minutes; if it moves the command to the background instead,
-  wait for it to finish before the next step.
+- `search` aims at about 8 minutes of new work each time, because agent harnesses cut off long commands. A run
+  starts a star only if it should finish in time, so runs are often shorter. But a unit's first run can take up to
+  about 20 minutes when the unit has a star with many sectors, more on a busy machine. Each finished star is saved, so
+  nothing is lost when it stops. Run it again until it says done. If your harness lets you set a command's time
+  limit, give it 25 minutes; if it moves the command to the background instead, let it, and wait for it to finish
+  before the next step.
 - In our test a unit took 10 to 20 minutes on 4 cores of a recent desktop (1 minute to fetch, the rest to search). A
   slower machine can take several times that, and one core about 4 times as long.
 - `fetch` and `search` renew the lease themselves while they run. Run `tools/wanderers.sh beat <unit>` only if you
