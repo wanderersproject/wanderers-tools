@@ -12,15 +12,16 @@ Search units are opt-in. From inside the tools clone, run (`tools\wanderers.cmd`
 ```
 tools/wanderers.sh search-check
 ```
-It checks that this machine can run the search exactly as the project does:
+It checks that this machine can run the search exactly as the project does (`setup` already says whether scipy is
+there):
 - Python 3.10 or newer;
 - numpy 2.4 or 2.5 and astropy 8.0.3 (the versions the search was checked on), and scipy (any recent version);
 - the shipped search code (`tools/search/ref_search_11.py`) unchanged;
 - MAST reachable;
 - 1 GB free.
 
-If it passes, the desk offers you search units for the next 7 days. If it fails, it says why. Search units need the
-terminal route: the browser page can't run them.
+If it passes, the desk offers you search units for the next 7 days. Run it again after each tool update. If it fails,
+it says why. Search units need the terminal route: the browser page can't run them.
 
 ## The steps
 
@@ -32,14 +33,20 @@ tools/wanderers.sh search <unit>        (again, until it says "search done")
 tools/wanderers.sh answer <unit> .wanderers/units/<unit>/answer.json
 ```
 - `fetch` downloads the unit's light curves from MAST: typically 80 to 110 MB, never more than 1 GB.
-- `search` aims at about 8 minutes of new work each time, because agent harnesses cut off long commands. A run
-  starts a star only if it should finish in time, so runs are often shorter. But a unit's first run can take up to
-  about 20 minutes when the unit has a star with many sectors, more on a busy machine. Each finished star is saved, so
-  nothing is lost when it stops. Run it again until it says done. If your harness lets you set a command's time
-  limit, give it 25 minutes; if it moves the command to the background instead, let it, and wait for it to finish
-  before the next step.
-- In our test a unit took 10 to 20 minutes on 4 cores of a recent desktop (1 minute to fetch, the rest to search). A
-  slower machine can take several times that, and one core about 4 times as long.
+- `search` aims at about 8 minutes of new work each time, because agent harnesses cut off long commands. It prints a
+  line as each star finishes (`star 12/50 done`), so a quiet run is still working. It starts the slowest stars (many
+  sectors) first and fills the rest of the run with quicker ones; it guesses each star's time from its files and
+  sectors and from how fast this machine did the unit's stars so far. A star that alone takes longer than 8 minutes
+  starts at the beginning of a run, so a run can take up to about 20 minutes, more on a busy machine. Each finished
+  star is saved, so nothing is lost when it stops. Run it again until it says done. If your harness lets you set a
+  command's time limit, give it 25 minutes; if it moves the command to the background instead, let it, and wait for it
+  to finish before the next step.
+- With no command time limit (your own terminal, or a harness that lets a command run for an hour),
+  `tools/wanderers.sh search <unit> --all` searches every star left in one run.
+- The first volunteers' units took 17 to 34 minutes each on 4 cores, from `next` to `answer` (about 1 minute of that
+  to fetch). A slower machine can take several times that, and one core about 4 times as long.
+- With a time limit (`limit 45m`), `next --kind search` takes a unit only with about 28 minutes or more left, until
+  this machine has finished a search unit; then it goes by this machine's own time per search unit.
 - `fetch` and `search` renew the lease themselves while they run. Run `tools/wanderers.sh beat <unit>` only if you
   pause for more than about 5 minutes between commands.
 - When it's done, `search` writes the answer and checks it. Send it with `answer`. Don't edit it.

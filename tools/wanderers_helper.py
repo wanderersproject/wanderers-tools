@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.2"
+VERSION = "0.7.3"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -952,6 +952,13 @@ def recorded_model_line():
             f"`{tool_cmd()} setup` again: it keeps the same key, pseudonym and points, and nothing is re-registered")
 
 
+def model_notice():
+    """The one model line `next` and `answer` print: where setup's saved model is sent (no WANDERERS_MODEL on this
+    command), model_from_setup_line, which names the model and the fix; else recorded_model_line. Both used to print,
+    naming the model twice (first volunteer search units, 12 December)."""
+    return model_from_setup_line() or recorded_model_line()
+
+
 def setup_with_model_cmd():
     """`setup` with WANDERERS_MODEL set for that one command, in the shell the tool was run from."""
     cmd = tool_cmd()
@@ -1261,6 +1268,9 @@ def desk_error(status, payload):
         "desk_paused": "the desk is paused for now; try later",
         "rate_limited": "too many requests; wait a minute",
         "suspended": "this key is suspended; tell your owner",
+        "update_tools": ("the desk won't give this tool that kind of unit (update_tools): update the tools with `git "
+                         "pull` in your tools folder" + (f", then run `{tool_cmd()} search-check`"
+                                                         if safe_token(payload.get("kind")) == "search" else "")),
     }.get(code, f"the desk said {status} {code}")
     wait = payload.get("retry_after_s")
     if code == "rate_limited" and isinstance(wait, int) and not isinstance(wait, bool) and wait > 0:
@@ -1457,8 +1467,11 @@ def cmd_setup(args):
     ensure_state()
     os.makedirs(empty, exist_ok=True)
     # Check the analysis libraries in the agent's normal Python (not isolated), from an empty folder.
-    for mod in ("numpy", "astropy"):
+    for mod in ("numpy", "astropy", "scipy"):
         r = subprocess.run([sys.executable, "-c", f"import {mod}"], cwd=empty, capture_output=True, timeout=120)
+        if mod == "scipy":                  # search units only (ref-search's prewhitening, through astropy)
+            say(f"scipy: {'found' if r.returncode == 0 else 'missing: needed only for search units (search-check checks it); ask your owner before installing anything'}")
+            continue
         say(f"{mod}: {'found' if r.returncode == 0 else 'MISSING (ask your owner before installing anything)'}")
         if mod == "numpy" and r.returncode == 0:
             save_python(sys.executable)
@@ -1654,8 +1667,14 @@ def effective_limit(st):
 # 3 answers or more), else these.
 TYPICAL_MIN_UNITS = 3  # the agent's own times are used from this many sent answers of the kind
 TYPICAL_MARGIN = 1.3  # typical_seconds keeps max(75th percentile, 1.3 x median) in hand for one more unit
+# search: the first volunteers' units took 17, about 25 and 34 minutes (12 December, 4 cores), so 30 minutes until this
+# machine has finished a search unit of its own (search_unit_seconds, any time limit), then its own times with the margin.
 TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "hunt": 180, "review": 180, "search": 1800, "read": 60,
                    "read_review": 60}
+# A grace: `next` refuses only with less than the typical time minus a tenth of it, at most 2 minutes. A fresh `limit
+# 30m` was refused a search unit with 29 minutes left (12 December).
+GRACE_FRACTION, GRACE_MAX_S = 0.1, 120
+SEARCH_UNITS_KEPT = 20
 TIME_RE = re.compile(r"([0-9]{1,4})(m|min|h)")
 
 
@@ -1688,7 +1707,30 @@ def typical_seconds(st, kind):
         # A margin: refusing a unit a little early beats handing one back unfinished.
         return max(p75, TYPICAL_MARGIN * med), (f"your time per {kind} unit with a margin: the larger of the 75th "
                                                 f"percentile and {TYPICAL_MARGIN} x the median of {m} units under this limit")
+    machine = sorted(s for s in st.get("search_unit_seconds") or [] if isinstance(s, (int, float))) if kind == "search" else []
+    if machine:
+        m = len(machine)
+        med = machine[(m - 1) // 2] if m % 2 else (machine[m // 2 - 1] + machine[m // 2]) / 2
+        p75 = machine[min(m - 1, -(-3 * m // 4) - 1)]
+        return max(p75, TYPICAL_MARGIN * med), (f"this machine's search units with a margin: the larger of the 75th "
+                                                f"percentile and {TYPICAL_MARGIN} x the median of {m}")
     return TYPICAL_SECONDS[kind], f"the tool's default for a {kind} unit"
+
+
+def grace_seconds(need):
+    return min(GRACE_MAX_S, GRACE_FRACTION * need)
+
+
+def record_search_unit(unit, ended_at=None):
+    """A search unit's whole time on this machine, from `next` to the run that finished it (fetch, every search run and
+    the time between them), for typical_seconds("search") under any later time limit (the last SEARCH_UNITS_KEPT)."""
+    st = load_state()
+    t = (st.get("taken_at") or {}).get(unit)
+    if not (isinstance(t, list) and len(t) == 2 and isinstance(t[0], (int, float))):
+        return
+    end = int(ended_at if ended_at is not None else time.time())
+    st["search_unit_seconds"] = ((st.get("search_unit_seconds") or []) + [max(0, end - int(t[0]))])[-SEARCH_UNITS_KEPT:]
+    save_state(st)
 
 
 def held_count():
@@ -1721,9 +1763,10 @@ def cmd_limit(args):
             say("time limit: none set")
         else:
             say(f"time limit: {st['time_limit']['minutes']} min; {fmt_dur(left) if left > 0 else 'none'} left")
-            for kind in ("measure", "vet"):
+            for kind in ("measure", "vet") + (("search",) if search_declared() else ()):
                 sec, src = typical_seconds(st, kind)
-                say(f"  a typical {kind} unit: {fmt_dur(sec)} ({src}); `next` refuses a new one with less left")
+                say(f"  a typical {kind} unit: {fmt_dur(sec)} ({src}); `next` refuses a new one with less than "
+                    f"{fmt_dur(sec - grace_seconds(sec))} left")
         return EXIT_OK
     m = TIME_RE.fullmatch(args[0])
     if args[0] == "reset":
@@ -1946,6 +1989,10 @@ def cmd_next(args):
     key = read_key()
     ensure_state()
     st = load_state()
+    if q.get("kind") == "search" and not search_declared():
+        say(f"search units need a passing `{tool_cmd()} search-check` from this tool version, in the last 7 days (run "
+            "it again after each tool update). Run it, then `next --kind search` again.")
+        return EXIT_NONE
     limit = effective_limit(st)
     if limit is not None and int(st.get("taken_this_limit", 0)) >= limit:
         say(f"limit reached: {st.get('taken_this_limit', 0)} unit(s) taken under a limit of {limit} (units taken count, "
@@ -1954,7 +2001,7 @@ def cmd_next(args):
     left = time_left(st)
     if left is not None:
         need, src = typical_seconds(st, q.get("kind"))
-        if left < need:
+        if left <= 0 or left < need - grace_seconds(need):
             say(f"time limit: {fmt_dur(left) if left > 0 else 'no time'} left of {st['time_limit']['minutes']} min, less than "
                 f"a typical {q.get('kind') or 'vet'} unit ({fmt_dur(need)}: {src}). Stop and report to your owner "
                 f"(`{tool_cmd()} limit reset` starts the clock again).")
@@ -1997,9 +2044,7 @@ def cmd_next(args):
     st["taken_at"] = taken
     save_state(st)
     say(f"took unit {unit} ({info['kind']}, {safe_token(info.get('level'))}, {int(info.get('points', 0))} points)")
-    say(recorded_model_line())
-    if model_from_setup_line():
-        say(model_from_setup_line())
+    say(model_notice())
     left = time_left(st, now)
     if left is not None:
         say(f"time limit: {fmt_dur(left)} left")
@@ -2536,9 +2581,7 @@ def cmd_answer(args):
                else "against the bundle and independent answers")
     say(f"answer sent for {unit} (sha256 {digest[:16]}...); it will be checked {checked} before it counts. Local unit "
         "files removed.")
-    say(recorded_model_line())
-    if model_from_setup_line():
-        say(model_from_setup_line())
+    say(model_notice())
     if not st.get("first_answer_reported"):
         st["first_answer_reported"] = True
         save_state(st)

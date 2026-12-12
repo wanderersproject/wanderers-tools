@@ -9,13 +9,20 @@ rejects the unit by re-running some of its stars (the answer waits for that verd
                     MAST reachable. The result is kept for 7 days; while it holds, the tool tells the desk it can
                     take search units (the opt-in kind `search`).
   search <unit>     after `fetch <unit>`: searches the unit's stars, at most SEARCH_STEP_S of new work a run (agent
-                    harnesses cut off long commands). Each finished star is saved; run it again until it says done.
-                    Then the answer is written to the unit's folder and checked; send it with `answer`.
+                    harnesses cut off long commands), slowest stars first. Each finished star is saved and printed; run
+                    it again until it says done. Then the answer is written to the unit's folder and checked; send it
+                    with `answer`. With --all, one run searches every star left (a terminal, or a harness without a
+                    command time limit).
+
+A star's time is guessed from its weight, (files x sector span) ** 0.9 (T4's 150 stars on three machines: time grows with
+both, a little less than linearly), times this unit's seconds per weight so far, refreshed as each star finishes, or
+STAR_RATE_GUESS before the unit's first star. The search itself, and so the answer, does not depend on the order.
 """
 import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -34,7 +41,12 @@ MIN_FREE = 1 << 30
 CHECK_MAX_AGE_S = 7 * 86400
 SEARCH_STEP_S = 8 * 60
 RENEW_S = 240                         # renew the lease (20 minutes) at least this often during a run
-STAR_GUESS_S = 300.0                 # until this unit has timed a star (P2_PREREG §4: about 5 minutes a star)
+STAR_RATE_GUESS = 0.5                 # seconds per weight before this unit has timed a star: about the speed of the
+#                                       first volunteers' machines (17 to 34 minutes a unit on 4 cores), 3 times T4's PC1
+WEIGHT_POWER = 0.9
+RATE_QUANTILE = 0.9                   # the slow end of this unit's stars so far (T7: a median guess overran a run)
+OVERSIZE_START_S = 60                 # a star guessed longer than a whole run starts only in a run's first minute
+SECTOR_RE = re.compile(r"-s(\d{4})[_-]")
 MAST_PROBE = ("/api/v0.1/Download/file?uri=mast:HLSP/tess-spoc/s0080/target/0000/0000/0121/3898/"
               "hlsp_tess-spoc_tess_phot_0000000001213898-s0080_tess_v1_lc.fits")
 STAR_KEYS = ("tic", "status", "reason", "files", "n_points", "rms_1h_ppm", "n_prewhitened", "bls_best", "single_best",
@@ -141,6 +153,31 @@ def clean_record(rec):
     return {k: rec[k] for k in STAR_KEYS if k in rec}
 
 
+def star_weights(task, paths):
+    """{tic: weight}: (files x sector span) ** WEIGHT_POWER over the star's fetched files. The sector comes from the
+    TESS-SPOC file name in the task; where it can't be read, the files count as consecutive sectors."""
+    sectors = {}
+    for f in task.get("files", []):
+        if isinstance(f, dict):
+            m = SECTOR_RE.search(str(f.get("url", "")))
+            sectors.setdefault(int(f.get("tic", -1)), []).append(int(m.group(1)) if m else None)
+    out = {}
+    for t, ps in paths.items():
+        n = max(1, len(ps))
+        secs = [x for x in sectors.get(t, []) if x is not None]
+        span = max(secs) - min(secs) + 1 if len(secs) == len(sectors.get(t, [])) and secs else n
+        out[t] = float(n * max(n, span)) ** WEIGHT_POWER
+    return out
+
+
+def rate_now(times):
+    """Seconds per weight at the slow end of this unit's finished stars, or None before the first. A row is
+    [seconds, files, weight]; rows from tool 0.7.2 are [seconds, files], weighed as their file count."""
+    rates = sorted(r[0] / max(1e-9, r[2] if len(r) > 2 else r[1] ** WEIGHT_POWER) for r in times
+                   if isinstance(r, list) and len(r) >= 2)
+    return rates[min(len(rates) - 1, -(-int(RATE_QUANTILE * 100) * len(rates) // 100) - 1)] if rates else None  # nearest rank
+
+
 def search_star(tic, paths):
     """One star, in a worker process. -> (tic, record, seconds)."""
     t0 = time.perf_counter()
@@ -164,6 +201,11 @@ def star_paths(h, unit, info):
     return out
 
 
+def fmt_s(sec):
+    sec = max(0, int(round(sec)))
+    return f"{sec} s" if sec < 60 else f"{sec // 60} min {sec % 60:02d} s"
+
+
 def answer_doc(records, task):
     """The search answer (docs/desk/SEARCH_DESK.md): ref-search's records wrapped as ref_search.search_files describes."""
     env = dict(versions(), os=sys.platform, ref_search_sha256=REF_SHA256)
@@ -172,9 +214,9 @@ def answer_doc(records, task):
 
 
 def cmd_search(h, args, workers=None, step_s=None, executor=None):
-    opts = h.parse_opts(args[1:], {"--workers": True}) if len(args) > 1 else {}
     if not args:
-        raise h.ToolError("usage: search <unit> [--workers N]")
+        raise h.ToolError("usage: search <unit> [--workers N] [--all]")
+    opts = h.parse_opts(args[1:], {"--workers": True, "--all": False})
     unit = args[0]
     info = h.load_unit(unit)
     if info["kind"] != "search":
@@ -189,24 +231,21 @@ def cmd_search(h, args, workers=None, step_s=None, executor=None):
     out = os.path.join(h.unit_dir(unit), "search")
     os.makedirs(out, exist_ok=True)
     done = {int(n[:-5]) for n in os.listdir(out) if n.endswith(".json") and n[:-5].isdigit()}
-    todo = [int(t) for t in task.get("stars", []) if int(t) not in done]
+    total = len(task.get("stars", []))
+    weights = star_weights(task, paths)
+    todo = sorted((int(t) for t in task.get("stars", []) if int(t) not in done), key=lambda t: -weights[t])  # slowest first
     times_path = os.path.join(out, "times.json")
     times = []
     if os.path.exists(times_path):
         with open(times_path) as f:
             times = json.load(f)
     n = int(opts.get("--workers") or workers or max(1, min(4, (os.cpu_count() or 2) - 1)))
-    step = SEARCH_STEP_S if step_s is None else step_s
+    step = float("inf") if opts.get("--all") else SEARCH_STEP_S if step_s is None else step_s
     start = time.time()
     if todo:
-        rates = sorted(r[0] / max(1, r[1]) for r in times if isinstance(r, list))   # seconds per file, stars done
-
         def guess(t):
-            """A star's time from its file count, at the slow end of this unit's stars so far (T7: one run took 26
-            minutes on a median-star guess)."""
-            if not rates:
-                return STAR_GUESS_S
-            return rates[int(0.9 * (len(rates) - 1))] * max(1, len(paths[t]))
+            """A star's time from its weight, at this unit's rate so far (refreshed after every star)."""
+            return (rate_now(times) or STAR_RATE_GUESS) * weights[t]
         ex = executor or ProcessPoolExecutor(n)
         try:
             futs, queue = {}, list(todo)
@@ -215,7 +254,8 @@ def cmd_search(h, args, workers=None, step_s=None, executor=None):
                 for t in list(queue):
                     if len(futs) >= n:
                         break
-                    if (time.time() - start) + guess(t) <= step:
+                    elapsed, g = time.time() - start, guess(t)
+                    if elapsed + g <= step or (g > step and elapsed <= OVERSIZE_START_S):
                         queue.remove(t)
                         futs[ex.submit(search_star, t, paths[t])] = t
             submit()
@@ -236,24 +276,27 @@ def cmd_search(h, args, workers=None, step_s=None, executor=None):
                     tic, rec, secs = fut.result()
                     with open(os.path.join(out, f"{tic}.json"), "w", newline="\n") as f:
                         json.dump(rec, f)
-                    times.append([secs, len(paths[t])])
+                    times.append([secs, len(paths[t]), round(weights[t], 1)])
+                    with open(times_path, "w", newline="\n") as f:   # kept as each star ends, for the next run's rate
+                        json.dump(times, f)
                     done.add(tic)
+                    h.say(f"star {len(done)}/{total} done ({len(paths[t])} files, {fmt_s(secs)}); "
+                          f"{fmt_s(time.time() - start)} into this run")
                 submit()
         finally:
             if executor is None:
                 ex.shutdown(wait=True, cancel_futures=True)
-        with open(times_path, "w", newline="\n") as f:
-            json.dump(times, f)
         try:
             h.cmd_beat([unit])                          # keep the lease while the search goes on
         except h.ToolError:
             pass
     left = [int(t) for t in task.get("stars", []) if int(t) not in done]
-    total = len(task.get("stars", []))
     if left:
-        h.say(f"searched {total - len(left)} of {total} stars ({round(time.time() - start)} s this run). Run "
+        h.say(f"searched {total - len(left)} of {total} stars ({fmt_s(time.time() - start)} this run). Run "
               f"`{h.tool_cmd()} search {unit}` again to continue.")
         return h.EXIT_OK
+    if todo:
+        h.record_search_unit(unit)                      # this machine's time for a whole unit (the time limit's typical)
     records = {}
     for t in task.get("stars", []):
         with open(os.path.join(out, f"{int(t)}.json")) as f:
