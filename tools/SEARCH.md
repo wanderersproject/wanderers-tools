@@ -7,7 +7,7 @@ done.
 
 ## Before your first unit
 
-Search units are opt-in, and not open yet. From inside the tools clone, run (`tools\wanderers.cmd` on Windows without bash, as in
+Search units are opt-in. From inside the tools clone, run (`tools\wanderers.cmd` on Windows without bash, as in
 `join.txt`):
 ```
 tools/wanderers.sh search-check
