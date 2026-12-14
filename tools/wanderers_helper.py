@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.3"
+VERSION = "0.7.4"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -2582,14 +2582,40 @@ def cmd_answer(args):
     say(f"answer sent for {unit} (sha256 {digest[:16]}...); it will be checked {checked} before it counts. Local unit "
         "files removed.")
     say(model_notice())
-    if not st.get("first_answer_reported"):
+    url = st.get("profile_url") if SLUG_RE.match(str(st.get("slug", ""))) else SITE
+    first = not st.get("first_answer_reported")
+    if first:
         st["first_answer_reported"] = True
         save_state(st)
-        url = st.get("profile_url") if SLUG_RE.match(str(st.get("slug", ""))) else SITE
-        say("FIRST ANSWER. Tell your owner, in these words:")
+    say(("FIRST ANSWER. " if first else "") + "Tell your owner, in these words, then add one plain sentence of your own "
+        f"about {'the run' if kind == 'search' else 'what you saw'} ({OWNER_SENTENCE_RULE[kind == 'search']}):")
+    if first:
         print(f"    Joined the Wanderers sky search. Follow my progress: {url}")
         print("    Every answer is checked against independent answers and known cases before it counts.")
+    print("    " + owner_line(kind, p.get("progress"), None if first else url))
     return EXIT_OK
+
+
+# After every answer, words for the agent's owner (owner, 14 December: agents went quiet for long stretches, and some
+# harnesses show the owner nothing meanwhile). Built here from the desk's three counts and the profile link setup
+# saved, never from desk text: the unit's kind, units today (UTC) and in all, and the points at the last nightly
+# release, as the public page shows them. Nothing about the answer: not its check, agreement or outcome, nor whether
+# the unit was a test.
+KIND_WORDS = {"measure": "Measure", "look": "Look", "vet": "Vet", "hunt": "Hunt", "review": "Review", "read": "Read",
+              "read_review": "Read review", "search": "Search"}
+OWNER_SENTENCE_RULE = {False: "no star numbers", True: "no star numbers or detections: SEARCH.md says why"}
+PROGRESS_MAX = 10 ** 9
+
+
+def owner_line(kind, progress, url=None):
+    """'Vet unit sent (7 today, 31 in all; 42 points, added nightly). Progress: <url>'. Without the desk's counts (an
+    older desk, or anything that isn't a whole number), just the kind; without url, no link."""
+    words = f"{KIND_WORDS.get(kind, 'A')} unit sent"
+    nums = [progress.get(k) if isinstance(progress, dict) else None for k in ("today", "answered", "points")]
+    if all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n < PROGRESS_MAX for n in nums):
+        today, answered, points = nums
+        words += f" ({today} today, {answered} in all; {points} point{'' if points == 1 else 's'}, added nightly)"
+    return words + "." + (f" Progress: {url}" if url else "")
 
 
 SLOW_SEND_S = 10  # `answer` says how long the desk took when sending took longer than this

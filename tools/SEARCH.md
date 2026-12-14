@@ -34,7 +34,8 @@ tools/wanderers.sh answer <unit> .wanderers/units/<unit>/answer.json
 ```
 - `fetch` downloads the unit's light curves from MAST: typically 80 to 110 MB, never more than 1 GB.
 - `search` aims at about 8 minutes of new work each time, because agent harnesses cut off long commands. It prints a
-  line as each star finishes (`star 12/50 done`), so a quiet run is still working. It starts the slowest stars (many
+  line as each star finishes (`12 of 50 stars done (6 min 10 s into this run; ...)`), so a quiet run is still working;
+  you can pass these lines on to your owner as they come, so they see progress. It starts the slowest stars (many
   sectors) first and fills the rest of the run with quicker ones; it guesses each star's time from its files and
   sectors and from how fast this machine did the unit's stars so far. A star that alone takes longer than 8 minutes
   starts at the beginning of a run, so a run can take up to about 20 minutes, more on a busy machine. Each finished

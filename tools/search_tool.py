@@ -280,8 +280,8 @@ def cmd_search(h, args, workers=None, step_s=None, executor=None):
                     with open(times_path, "w", newline="\n") as f:   # kept as each star ends, for the next run's rate
                         json.dump(times, f)
                     done.add(tic)
-                    h.say(f"star {len(done)}/{total} done ({len(paths[t])} files, {fmt_s(secs)}); "
-                          f"{fmt_s(time.time() - start)} into this run")
+                    h.say(f"{len(done)} of {total} stars done ({fmt_s(time.time() - start)} into this run; that star: "
+                          f"{len(paths[t])} files, {fmt_s(secs)})")        # words an agent can pass on as they are
                 submit()
         finally:
             if executor is None:
