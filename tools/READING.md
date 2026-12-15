@@ -103,6 +103,8 @@ star's own values.
 - `value` is the number as printed. Write "3.2104 ± 0.0002 d" as value 3.2104, err [0.0002, 0.0002], unit "d".
 - For asymmetric errors, err is [plus, minus], both as positive numbers. Leave err out if none is given.
 - Don't convert units. If a value is printed as "7 × 10^-6", value 7e-6 is fine.
+- A number with thousands commas is one number: "15,000 yr" (or LaTeX "15{,}000") is value 15000. "12, 345", with a space, is
+  two numbers.
 - **approx.** Add `"approx": true` for a value printed as approximate ("~ 215 d", "≈ 3.7 d", "≃ 3.7 d").
 - **Units:**
   - period: `d`, `h` or `yr`;

@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.4"
+VERSION = "0.7.5"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -623,7 +623,14 @@ def numbers_in(q):
         out.append(float(m.group(0)))
     for m in re.finditer(r"(?<![0-9.])10\^([-+]?[0-9]+)", s):
         out.append(10.0 ** int(m.group(1)))
+    for m in _GROUPED.finditer(re.sub(r"[${}]", "", re.sub("[−–]", "-", q))):
+        out.append(float(m.group(0).replace(",", "")))
     return out
+
+
+# Numbers with thousands commas ("15,000", "1,234,567.8", LaTeX "15{,}000") also count whole, beside their parts (read.js
+# GROUPED). Matched before whitespace goes, so a list such as "12, 345" stays two numbers.
+_GROUPED = re.compile(r"(?<![0-9.,])[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?(?![0-9]|,[0-9])")
 
 
 def has_number(x, quotes):
