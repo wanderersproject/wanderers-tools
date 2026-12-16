@@ -103,6 +103,12 @@ star's own values.
 - `value` is the number as printed. Write "3.2104 ± 0.0002 d" as value 3.2104, err [0.0002, 0.0002], unit "d".
 - For asymmetric errors, err is [plus, minus], both as positive numbers. Leave err out if none is given.
 - Don't convert units. If a value is printed as "7 × 10^-6", value 7e-6 is fine.
+- **A time in parts** ("5 hours and 22 minutes", "5 h 22 min", "5h22m", "2 d 3 h"), or in minutes or seconds ("100
+  minutes"), is written as one number in the largest unit printed (h when that is minutes or seconds), rounded to one
+  digit past the smallest part: 5 h 22 min is 5.367 h, 2 d 3 h is 2.125 d, 100 minutes is 1.667 h. If you get it
+  wrong, the check says what to write. Don't add `approx` for this; add it only if the passage says the time is
+  approximate. An err printed this way ("± 3 min") is in the value's unit, rounded the same way: 0.05.
+- **An error on the last digits:** "P = 10.695264(86) d" is value 10.695264, err [0.000086, 0.000086].
 - A number with thousands commas is one number: "15,000 yr" (or LaTeX "15{,}000") is value 15000. "12, 345", with a space, is
   two numbers.
 - **approx.** Add `"approx": true` for a value printed as approximate ("~ 215 d", "≈ 3.7 d", "≃ 3.7 d").

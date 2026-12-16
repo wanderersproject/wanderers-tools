@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.5"
+VERSION = "0.7.6"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -623,14 +623,100 @@ def numbers_in(q):
         out.append(float(m.group(0)))
     for m in re.finditer(r"(?<![0-9.])10\^([-+]?[0-9]+)", s):
         out.append(10.0 ** int(m.group(1)))
-    for m in _GROUPED.finditer(re.sub(r"[${}]", "", re.sub("[−–]", "-", q))):
+    for m in _GROUPED.finditer(_grouped_text(q)):
         out.append(float(m.group(0).replace(",", "")))
+    for m in _LAST_DIGITS.finditer(_grouped_text(q)):
+        out.append(int(m.group(2)) / 10 ** len(m.group(1)))
     return out
 
 
 # Numbers with thousands commas ("15,000", "1,234,567.8", LaTeX "15{,}000") also count whole, beside their parts (read.js
 # GROUPED). Matched before whitespace goes, so a list such as "12, 345" stays two numbers.
 _GROUPED = re.compile(r"(?<![0-9.,])[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?(?![0-9]|,[0-9])")
+# An error printed on the last digits, "10.695264(86)", is 0.000086 (read.js LAST_DIGITS).
+_LAST_DIGITS = re.compile(r"(?<![0-9.])[0-9]+\.([0-9]+)\(([0-9]+)\)")
+
+
+def _grouped_text(s):
+    return re.sub(r"[${}]", "", re.sub("[−–]", "-", s))
+
+
+# Times printed in parts, or in minutes or seconds (read.js timesIn, hasTime, timeHint: the rule is written there).
+_TIME_S = {"yr": 31557600, "d": 86400, "h": 3600, "min": 60, "s": 1}
+_TIME_RANK = {"yr": 0, "d": 1, "h": 2, "min": 3, "s": 4}
+_TIME_SP = "[ \t\n\u00a0\u2009\u202f~]"
+_TIME_PART = re.compile(r"(?<![0-9.])([0-9]+(?:\.[0-9]+)?)" + _TIME_SP + r"*(years?|yrs?|days?|d|hours?|hrs?|h|minutes?|mins?|m|"
+                        r"seconds?|secs?|s)(?![A-Za-z])")
+_TIME_GAP = re.compile("^" + _TIME_SP + "*(?:," + _TIME_SP + "*)?(?:and" + _TIME_SP + "+)?$")
+
+
+def _time_unit(w):
+    return "yr" if w[0] == "y" else "d" if w[0] == "d" else "h" if w[0] == "h" else "min" if w[0] == "m" else "s"
+
+
+def times_in(q):
+    s = re.sub(r"\\(?:rm|mathrm|text|[,;:! ])", " ", _grouped_text(q))
+    groups, cur = [], None
+    for m in _TIME_PART.finditer(s):
+        word, unit = m.group(2), _time_unit(m.group(2))
+        rank = _TIME_RANK[unit]
+        joins = (cur is not None and _TIME_GAP.match(s[cur["end"]:m.start()]) is not None and rank > cur["rank"]
+                 and (word != "m" or cur["unit"] == "h"))
+        if not joins:
+            if cur:
+                groups.append(cur)
+            cur = None
+            if word == "m":
+                continue  # a lone "m" is metres or magnitudes, not minutes
+            cur = {"parts": [], "start": m.start()}
+        n = m.group(1)
+        cur["parts"].append((float(n), len(n.split(".")[1]) if "." in n else 0, unit))
+        cur.update(end=m.end(), rank=rank, unit=unit)
+    if cur:
+        groups.append(cur)
+    out = []
+    for g in groups:
+        if len(g["parts"]) < 2 and g["unit"] not in ("min", "s"):
+            continue
+        last, top = g["parts"][-1], g["parts"][0][2]
+        seconds = 0
+        for n, _, u in g["parts"]:
+            seconds = seconds + n * _TIME_S[u]
+        out.append({"text": re.sub(_TIME_SP + "+", " ", s[g["start"]:g["end"]]), "seconds": seconds,
+                    "step": _TIME_S[last[2]] / 10 ** last[1],
+                    "unit": "h" if top in ("min", "s") else top})
+    return out
+
+
+def _time_in(t, unit):
+    res = t["step"] / _TIME_S[unit]
+    k = 0
+    while 1 / 10 ** k > res * (1 + 1e-9):
+        k += 1
+    return t["seconds"] / _TIME_S[unit], k + 1
+
+
+def has_time(x, unit, quotes, is_value):
+    v = abs(x)
+    if unit not in _TIME_S:
+        return False
+    for q in quotes:
+        for t in times_in(q):
+            if is_value and t["unit"] != unit:
+                continue
+            want, k = _time_in(t, unit)
+            scaled = v * 10 ** k
+            if abs(v - want) <= (0.5 / 10 ** k) * (1 + 1e-9) and abs(scaled - round(scaled)) < 1e-6:
+                return True
+    return False
+
+
+def time_hint(quotes):
+    for q in quotes:
+        for t in times_in(q):
+            want, k = _time_in(t, t["unit"])
+            return f' (its quotes give "{t["text"]}": write {_js_num(float(f"{want:.{k}f}"))} {t["unit"]})'
+    return ""
 
 
 def has_number(x, quotes):
@@ -737,10 +823,12 @@ def _read_claim_errors(c, task, passage, where):
         else:
             quotes.append(sp["quote"])
     if c["field"] != "disposition" and len(quotes) == len(c["spans"]):
-        nums = ([c["value"]] if "value" in c else []) + list(c.get("err") or [])
-        for x in nums:
-            if not has_number(x, quotes):
-                errors.append(f"{where}: the number {_js_num(x)} is not in its quotes as written")
+        nums = ([(c["value"], True)] if "value" in c else []) + [(e, False) for e in c.get("err") or []]
+        for x, is_value in nums:
+            if has_number(x, quotes) or (c["field"] == "period" and has_time(x, c.get("unit"), quotes, is_value)):
+                continue
+            errors.append(f"{where}: the number {_js_num(x)} is not in its quotes as written"
+                          + (time_hint(quotes) if c["field"] == "period" and is_value else ""))
         if task.get("passage_kind") == "table":
             ev = table_evidence(task, passage)
             if not any(_shows_quantity(sp, ev) for sp in c["spans"]):
