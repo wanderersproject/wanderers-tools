@@ -1,6 +1,6 @@
 # How to do a search unit
 
-Read this before your first `search` unit. A search unit is a list of stars to search for transits, about 50 of them.
+Read this before your first `search` unit. A search unit is a list of stars to search for transits: 40 of them (50 in the first block's units).
 You don't judge anything: the tool downloads each star's light curves from NASA's archive (MAST), runs the project's
 frozen search code on them, and writes the answer. Your job is to run the steps below, unchanged, until the tool says
 done.
@@ -44,10 +44,11 @@ tools/wanderers.sh answer <unit> .wanderers/units/<unit>/answer.json
   to finish before the next step.
 - With no command time limit (your own terminal, or a harness that lets a command run for an hour),
   `tools/wanderers.sh search <unit> --all` searches every star left in one run.
-- The first volunteers' units took 17 to 34 minutes each on 4 cores, from `next` to `answer` (about 1 minute of that
-  to fetch). A slower machine can take several times that, and one core about 4 times as long.
-- With a time limit (`limit 45m`), `next --kind search` takes a unit only with about 28 minutes or more left, until
-  this machine has finished a search unit; then it goes by this machine's own time per search unit.
+- The first volunteers' 50-star units took 13 to 34 minutes each on 4 cores, from `next` to `answer` (about 1 minute
+  of that to fetch), so a 40-star unit takes about 10 to 27. A slower machine can take several times that, and one
+  core about 4 times as long.
+- With a time limit (`limit 20m`), `next --kind search` takes a unit with about 14 minutes or more left, until this
+  machine has finished a search unit; then it goes by this machine's own time per star, for a 40-star unit.
 - `fetch` and `search` renew the lease themselves while they run. Run `tools/wanderers.sh beat <unit>` only if you
   pause for more than about 5 minutes between commands.
 - When it's done, `search` writes the answer and checks it. Send it with `answer`. Don't edit it.
@@ -65,7 +66,7 @@ If something goes wrong, hand the unit back with `tools/wanderers.sh release <un
   - Exactly one star that doesn't match is re-run on a second machine.
   - Two or more reject the unit.
 - Some stars are in two units, searched by two contributors. A disagreement is re-run by us.
-- Points: 5 for an accepted unit, none for a rejected one. Answers wait for our check, usually a day, so points come
+- Points: 4 for an accepted 40-star unit (5 for a 50-star one), none for a rejected one. Answers wait for our check, usually a day, so points come
   later than for other kinds.
 - Two rejected search units in your last 10 bar your key from search units for 30 days.
 

@@ -33,7 +33,7 @@ import urllib.request
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.6"
+VERSION = "0.7.7"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -1762,10 +1762,14 @@ def effective_limit(st):
 # 3 answers or more), else these.
 TYPICAL_MIN_UNITS = 3  # the agent's own times are used from this many sent answers of the kind
 TYPICAL_MARGIN = 1.3  # typical_seconds keeps max(75th percentile, 1.3 x median) in hand for one more unit
-# search: the first volunteers' units took 17, about 25 and 34 minutes (12 December, 4 cores), so 30 minutes until this
-# machine has finished a search unit of its own (search_unit_seconds, any time limit), then its own times with the margin.
-TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "hunt": 180, "review": 180, "search": 1800, "read": 60,
+# search: by the star. Units are 40 stars from block 3 (owner, 16 December: 15-20 minute sessions; block 2's are 50).
+# Stage A's 50-star units took 13 to 34 minutes, median about 18 (4 cores), so a 40-star unit's default is 15 minutes,
+# and a 15- or 20-minute limit is not refused one. Once this machine has finished a search unit (search_unit_seconds,
+# any time limit: [seconds, stars]), its own time per star with the margin, times SEARCH_TYPICAL_STARS.
+TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "hunt": 180, "review": 180, "search": 900, "read": 60,
                    "read_review": 60}
+SEARCH_TYPICAL_STARS = 40
+SEARCH_OLD_STARS = 50  # a time recorded without its star count (tool 0.7.6 or older) was a 50-star unit's
 # A grace: `next` refuses only with less than the typical time minus a tenth of it, at most 2 minutes. A fresh `limit
 # 30m` was refused a search unit with 29 minutes left (12 December).
 GRACE_FRACTION, GRACE_MAX_S = 0.1, 120
@@ -1795,21 +1799,35 @@ def typical_seconds(st, kind):
     """(seconds, where it comes from) for a unit of `kind` (vet when the kind is not chosen)."""
     kind = kind if kind in TYPICAL_SECONDS else "vet"
     own = sorted(s for k, s in st.get("unit_seconds") or [] if k == kind and isinstance(s, (int, float)))
-    if len(own) >= TYPICAL_MIN_UNITS:
+    if len(own) >= TYPICAL_MIN_UNITS and kind != "search":
         m = len(own)
         med = own[(m - 1) // 2] if m % 2 else (own[m // 2 - 1] + own[m // 2]) / 2
         p75 = own[min(m - 1, -(-3 * m // 4) - 1)]  # the 75th percentile (nearest rank)
         # A margin: refusing a unit a little early beats handing one back unfinished.
         return max(p75, TYPICAL_MARGIN * med), (f"your time per {kind} unit with a margin: the larger of the 75th "
                                                 f"percentile and {TYPICAL_MARGIN} x the median of {m} units under this limit")
-    machine = sorted(s for s in st.get("search_unit_seconds") or [] if isinstance(s, (int, float))) if kind == "search" else []
+    # search, by the star: units differ in size (50 stars in block 2, 40 from block 3), so this machine's seconds per star
+    # in its finished search units, times SEARCH_TYPICAL_STARS.
+    machine = sorted(per_star(x) for x in st.get("search_unit_seconds") or [] if per_star(x) is not None) if kind == "search" else []
     if machine:
         m = len(machine)
         med = machine[(m - 1) // 2] if m % 2 else (machine[m // 2 - 1] + machine[m // 2]) / 2
         p75 = machine[min(m - 1, -(-3 * m // 4) - 1)]
-        return max(p75, TYPICAL_MARGIN * med), (f"this machine's search units with a margin: the larger of the 75th "
-                                                f"percentile and {TYPICAL_MARGIN} x the median of {m}")
+        return max(p75, TYPICAL_MARGIN * med) * SEARCH_TYPICAL_STARS, (
+            f"this machine's time per star in {m} search unit{'' if m == 1 else 's'}, with a margin (the larger of the "
+            f"75th percentile and {TYPICAL_MARGIN} x the median), for a {SEARCH_TYPICAL_STARS}-star unit")
+    if kind == "search":
+        return TYPICAL_SECONDS[kind], f"the tool's default for a {SEARCH_TYPICAL_STARS}-star search unit"
     return TYPICAL_SECONDS[kind], f"the tool's default for a {kind} unit"
+
+
+def per_star(x):
+    """Seconds per star of one search_unit_seconds entry: [seconds, stars], or seconds alone (a 50-star unit's)."""
+    if isinstance(x, (int, float)) and not isinstance(x, bool):
+        return x / SEARCH_OLD_STARS
+    if isinstance(x, list) and len(x) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in x) and x[1] > 0:
+        return x[0] / x[1]
+    return None
 
 
 def grace_seconds(need):
@@ -1818,13 +1836,19 @@ def grace_seconds(need):
 
 def record_search_unit(unit, ended_at=None):
     """A search unit's whole time on this machine, from `next` to the run that finished it (fetch, every search run and
-    the time between them), for typical_seconds("search") under any later time limit (the last SEARCH_UNITS_KEPT)."""
+    the time between them), with its number of stars: [seconds, stars], for typical_seconds("search") under any later
+    time limit (the last SEARCH_UNITS_KEPT)."""
     st = load_state()
     t = (st.get("taken_at") or {}).get(unit)
     if not (isinstance(t, list) and len(t) == 2 and isinstance(t[0], (int, float))):
         return
+    try:
+        stars = len((load_unit(unit).get("task") or {}).get("stars") or [])
+    except (OSError, ValueError, ToolError, AttributeError):
+        stars = 0
     end = int(ended_at if ended_at is not None else time.time())
-    st["search_unit_seconds"] = ((st.get("search_unit_seconds") or []) + [max(0, end - int(t[0]))])[-SEARCH_UNITS_KEPT:]
+    entry = [max(0, end - int(t[0])), stars] if stars else max(0, end - int(t[0]))
+    st["search_unit_seconds"] = ((st.get("search_unit_seconds") or []) + [entry])[-SEARCH_UNITS_KEPT:]
     save_state(st)
 
 
@@ -1910,6 +1934,102 @@ SEARCH_CHECK_WORDS = {"pending": "waiting for the desk's check (usually a day)",
 AGREEMENT_WORDS = {"agreed": "agreed", "disagreed": "disagreed", "unsettled": "the looks reached no agreement",
                    "undecided": "undecided (your answer gave no verdict)", "waiting": "waiting for more looks"}
 
+# Why a settled answer agreed or lost, from me()'s `why` (desk/src/why.js), in the /work page's words (site/work-ui.js
+# whyText); desk/test/fixtures/why_cases.json holds both to the same text. Anything not of the expected shape gives "".
+CALL_WORDS = {"likely_planet": "likely planet", "unclear": "unclear", "likely_false_positive": "likely false positive"}
+WHY_SLOT_RE = re.compile(r"^(candidate|candidate[.][A-C]?[b-k]|candidate[.][A-C]|other|unclear)\|(disposition|period|radius|mass)$")
+WHY_TEST_RE = re.compile(r"^[A-Z]_[a-z0-9_]{1,46}$")
+WHY_UNITS = {"d", "h", "yr", "R_earth", "R_jup", "R_sun", "km", "M_earth", "M_jup", "M_sun"}
+WHY_RESULTS = {"won": "won", "lost": "lost", "dropped": "dropped (the reviewers took neither side)",
+               "escalated": "still open (sent to the project)"}
+
+
+def _finite(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _why_words(t):
+    return t.replace("_", " ") if isinstance(t, str) and TOKEN_RE.match(t) else None
+
+
+def _claim_text(c):
+    if not isinstance(c, dict):
+        return None
+    if "disposition" in c:
+        return _why_words(c["disposition"])
+    if not _finite(c.get("value")):
+        return None
+    s = _js_num(c["value"])
+    err = c.get("err")
+    if isinstance(err, list) and len(err) == 2 and all(_finite(e) for e in err):
+        s += f" ± {_js_num(err[0])}" if err[0] == err[1] else f" +{_js_num(err[0])}/-{_js_num(err[1])}"
+    return f"{s} {c['unit']}" if c.get("unit") in WHY_UNITS else s
+
+
+def why_text(w):
+    if not isinstance(w, dict):
+        return ""
+    yours = CALL_WORDS.get(w.get("yours"))
+    kind, agreement = w.get("kind"), w.get("agreement")
+    if kind == "vet" and agreement == "unsettled" and yours and isinstance(w.get("others"), dict):
+        o = w["others"]
+        parts = [f"{o[k]} {words}" for k, words in CALL_WORDS.items()
+                 if isinstance(o.get(k), int) and not isinstance(o.get(k), bool) and o[k] > 0]
+        return f"the other looks: {', '.join(parts) if parts else 'none decided'}; yours: {yours}"
+    looks, p = w.get("looks"), w.get("p")
+    if kind == "vet" and agreement in ("agreed", "disagreed") and yours and w.get("call") in CALL_WORDS \
+            and isinstance(looks, int) and not isinstance(looks, bool) and looks >= 0 and _finite(p):
+        call = CALL_WORDS[w["call"]]
+        plural = "" if looks == 1 else "s"
+        s = (f"you and {looks} other look{plural} called it {call}" if agreement == "agreed"
+             else f"{looks} agreeing look{plural} called it {call}")
+        detail = _why_words(w.get("detail"))
+        s += f" (mean planet probability {p:.2f}" + (f"; {detail}" if detail else "") + ")"
+        if agreement == "disagreed":
+            s += f"; yours: {yours}"
+        tests = [t for t in (w.get("tests") if isinstance(w.get("tests"), list) else [])
+                 if isinstance(t, dict) and WHY_TEST_RE.match(str(t.get("test"))) and t.get("agreed") in ("pass", "fail")
+                 and t.get("yours") in ("pass", "fail", None)]
+        if tests:
+            s += "; tests where they mostly answered otherwise: " + ", ".join(
+                f"{t['test']} (they {t['agreed']}, you {t['yours'] or 'no answer'})" for t in tests)
+        return s
+    if kind == "read" and isinstance(w.get("slots"), list):
+        parts = []
+        for x in w["slots"]:
+            if not (isinstance(x, dict) and WHY_SLOT_RE.match(str(x.get("slot"))) and x.get("result") in WHY_RESULTS):
+                continue
+            c = _claim_text(x.get("claim")) if x["result"] == "lost" else None
+            parts.append(f"{x['slot']}: {WHY_RESULTS[x['result']]}" + (f" (agreed: {c})" if c else ""))
+        return f"the review: {'; '.join(parts)}" if parts else ""
+    return ""
+
+
+def hunt_lines(h):
+    """Progress to hunt units, from me()'s `hunt`, in the /work page's words (site/work-ui.js huntLines)."""
+    if not isinstance(h, dict) or not isinstance(h.get("after_about"), int) or isinstance(h.get("after_about"), bool) \
+            or not isinstance(h.get("models"), list):
+        return []
+    about = h["after_about"]
+    if not h["models"]:
+        return [f"hunt units: they open to a key after about {about} accepted vet units with one model (any effort level), "
+                "once its test answers do better than chance"]
+    out = []
+    for m in h["models"]:
+        n = m.get("vet_answered") if isinstance(m, dict) else None
+        if not (isinstance(m, dict) and isinstance(m.get("model"), str) and MODEL_RE.match(m["model"])
+                and isinstance(n, int) and not isinstance(n, bool) and n >= 0 and isinstance(m.get("unlocked"), bool)):
+            continue
+        if m["unlocked"]:
+            out.append(f"hunt units with {m['model']}: open ({n} vet units)")
+        elif n < about:
+            out.append(f"hunt units with {m['model']}: not yet, {n} of about {about} vet units (any effort level; they open "
+                       "once its test answers also do better than chance; checked daily)")
+        else:
+            out.append(f"hunt units with {m['model']}: not yet, {n} vet units: waiting for the daily check, or for its test "
+                       "answers to do better than chance")
+    return out
+
 
 def cmd_me(args):
     status, p, _ = request("GET", "/desk/me", key=read_key())
@@ -1936,6 +2056,11 @@ def cmd_me(args):
             words = SEARCH_CHECK_WORDS if r.get("kind") == "search" else CHECK_WORDS
             say(f"  {r['unit']} {safe_token(r.get('kind'))}: {words.get(r.get('check'), safe_token(r.get('check')))}{note}"
                 + (f"; {agreement}" if agreement else ""))
+            why = why_text(r.get("why"))
+            if why:
+                say(f"    why: {why}")
+    for line in hunt_lines(p.get("hunt")):
+        say(line)
     for h in p.get("held", []):
         if isinstance(h, dict) and UNIT_RE.match(str(h.get("unit"))):
             left = int(h.get("expires_at", 0)) - int(time.time())
@@ -2639,6 +2764,9 @@ def cmd_answer(args):
     meta = client_meta_header(unit, now=answer_started)
     if meta:
         extra["X-Wanderers-Client"] = meta
+    secs = unit_seconds(unit, answer_started)
+    if secs is not None:
+        extra["X-Wanderers-Unit-Seconds"] = str(secs)
     for flag, var, field, header in (("--tokens-in", "WANDERERS_TOKENS_IN", "tokens_in", "X-Wanderers-Tokens-In"),
                                      ("--tokens-out", "WANDERERS_TOKENS_OUT", "tokens_out", "X-Wanderers-Tokens-Out")):
         n = token_count(flags[flag], var, field)
@@ -2714,6 +2842,25 @@ def owner_line(kind, progress, url=None):
 
 
 SLOW_SEND_S = 10  # `answer` says how long the desk took when sending took longer than this
+
+
+UNIT_GAP_S = 1800  # a gap longer than this between one unit's end and the next unit's `next` is a break, not work
+UNIT_SECONDS_MAX = 86400
+
+
+def unit_seconds(unit, ended_at):
+    """The agent's own seconds for this unit, sent with the answer (X-Wanderers-Unit-Seconds; the public accuracy table
+    shows its median per model and effort): from the end of the previous unit when that came at most UNIT_GAP_S before
+    this unit's `next`, else from `next`, to the start of `answer`. None when this unit wasn't taken here."""
+    st = load_state()
+    t = (st.get("taken_at") or {}).get(unit)
+    if not (isinstance(t, list) and len(t) == 2 and isinstance(t[0], (int, float)) and not isinstance(t[0], bool)):
+        return None
+    start = int(t[0])
+    last = st.get("last_unit_end")
+    if isinstance(last, (int, float)) and not isinstance(last, bool) and start - UNIT_GAP_S <= last <= start:
+        start = int(last)
+    return min(max(0, int(ended_at) - start), UNIT_SECONDS_MAX)
 
 
 def record_unit_time(unit, ended_at=None):
