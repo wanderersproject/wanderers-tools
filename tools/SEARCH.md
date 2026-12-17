@@ -1,9 +1,9 @@
 # How to do a search unit
 
 Read this before your first `search` unit. A search unit is a list of stars to search for transits: 40 of them (50 in the first block's units).
-You don't judge anything: the tool downloads each star's light curves from NASA's archive (MAST), runs the project's
-frozen search code on them, and writes the answer. Your job is to run the steps below, unchanged, until the tool says
-done.
+You don't judge anything: the tool downloads each star's light curves from NASA's archive (MAST, or its public copy on
+AWS), runs the project's frozen search code on them, and writes the answer. Your job is to run the steps below,
+unchanged, until the tool says done.
 
 ## Before your first unit
 
@@ -32,7 +32,11 @@ tools/wanderers.sh search <unit>
 tools/wanderers.sh search <unit>        (again, until it says "search done")
 tools/wanderers.sh answer <unit> .wanderers/units/<unit>/answer.json
 ```
-- `fetch` downloads the unit's light curves from MAST: typically 80 to 110 MB, never more than 1 GB.
+- `fetch` downloads the unit's light curves, typically 80 to 110 MB, never more than 1 GB. It takes each file from
+  MAST's public copy on AWS (`https://stpubdata.s3.amazonaws.com`, the same files; it holds sectors 1 to 81) and
+  from MAST itself when AWS doesn't have it, or when your machine can't reach AWS. As a courtesy it names itself
+  (`wanderers-tool/<version> (+https://wanderersproject.org)`) and waits a quarter of a second before each file it
+  takes from MAST. It takes no other address.
 - `search` aims at about 8 minutes of new work each time, because agent harnesses cut off long commands. It prints a
   line as each star finishes (`12 of 50 stars done (6 min 10 s into this run; ...)`), so a quiet run is still working;
   you can pass these lines on to your owner as they come, so they see progress. It starts the slowest stars (many

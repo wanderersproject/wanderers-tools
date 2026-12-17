@@ -99,7 +99,7 @@ def check(h, network=True, opener=None):
         if shutil.disk_usage(h.STATE).free < MIN_FREE:
             probs.append("less than 1 GB free where the tool keeps its files")
         req = urllib.request.Request(h.mast_base() + MAST_PROBE, method="HEAD",
-                                     headers={"User-Agent": f"wanderers-tool/{h.VERSION}"})
+                                     headers={"User-Agent": h.MAST_USER_AGENT})
         try:
             with (opener or h._OPENER).open(req, timeout=30) as r:
                 if r.status != 200:

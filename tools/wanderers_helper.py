@@ -1,8 +1,9 @@
 """Wanderers volunteer tool: the helper behind tools/wanderers.sh. Python 3.9+, standard library only.
 
 Read this before the first run. In short (the full list is at the top of tools/wanderers.sh):
-  - Network: only the desk (https://wanderersproject.org), MAST (https://mast.stsci.edu, `fetch`
-    for search units), and GitHub through `gh` for linking. Redirects are refused.
+  - Network: only the desk (https://wanderersproject.org); MAST (https://mast.stsci.edu) and MAST's
+    public copy on AWS (https://stpubdata.s3.amazonaws.com), both for search units only; and GitHub
+    through `gh` for linking. Redirects are refused.
   - Files: only under .wanderers/ in this clone.
   - No sudo, no installs, no credentials read. The key in .wanderers/key is never printed.
   - Desk text is shown only inside BEGIN/END markers with a fresh random value, every line
@@ -29,11 +30,12 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.client import HTTPException
 
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.7"
+VERSION = "0.7.8"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -45,6 +47,7 @@ SCHEMA_FILE = os.path.join(TOOLS, "schema", "answer.schema.json")
 
 DESK_DEFAULT = "https://wanderersproject.org"
 MAST_DEFAULT = "https://mast.stsci.edu"
+AWS_DEFAULT = "https://stpubdata.s3.amazonaws.com"  # MAST's public copy on AWS: fetch only, for search units
 SITE = "https://wanderersproject.org"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
@@ -78,6 +81,17 @@ MAX_MEMBERS = 64
 MAX_FETCH_FILE = 300 * 1024 * 1024
 MAX_FETCH_TOTAL = 1024 * 1024 * 1024  # fetch is for search units only; P2_PREREG_DRAFT.md section 9 caps them at 1 GB
 FETCH_RENEW_S = 240                    # fetch renews the lease at least this often
+# Requests to MAST and its AWS copy (fetch, search-check) name the tool and a contact, as a courtesy (17 December).
+# Requests to the desk keep the bare "wanderers-tool/<VERSION>": the desk reads the version from it (desk/src/auth.js).
+MAST_USER_AGENT = f"wanderers-tool/{VERSION} (+https://wanderersproject.org)"
+# fetch waits this long before each download from MAST after the run's first request, also a courtesy. A 40-star unit
+# has about 180 files (block 2's 50-star units held 173 to 293), so at most about 45 s, under 75 s for the biggest,
+# when every file comes from MAST; the lease is still renewed every FETCH_RENEW_S. Downloads from AWS don't wait.
+FETCH_PAUSE_S = 0.25
+# fetch tries MAST's public copy on AWS first (s3://stpubdata, open, no account; byte-identical to MAST's Download/file,
+# checked on 17 December), then MAST itself on a 403 or 404 there, or when AWS can't be reached. AWS holds sectors 1-81
+# only (17 December). The AWS address is built from the MAST address's parts, never copied from it.
+FETCH_AWS_TIMEOUT_S = 60
 MAX_DEPTH = 32
 
 EXIT_OK, EXIT_ERR, EXIT_USAGE, EXIT_STOP, EXIT_NONE = 0, 1, 2, 3, 4
@@ -1003,6 +1017,33 @@ def mast_base():
     return _base("WANDERERS_MAST", MAST_DEFAULT)
 
 
+def aws_base():
+    return _base("WANDERERS_AWS", AWS_DEFAULT)
+
+
+# The one kind of file fetch takes: a TESS-SPOC FFI light curve (engine/pipeline/search_units.py mast_url). The sector
+# and the 16-digit TIC must agree between the folder and the file name.
+SPOC_URI_RE = re.compile(r"mast:HLSP/tess-spoc/s([0-9]{4})/target/([0-9]{4})/([0-9]{4})/([0-9]{4})/([0-9]{4})/"
+                         r"hlsp_tess-spoc_tess_phot_([0-9]{16})-s([0-9]{4})_tess_v1_lc\.fits")
+
+
+def aws_url(url, mast=None):
+    """The AWS copy's address of a MAST Download/file address, rebuilt from the light curve's sector and TIC; None for
+    anything else (another host or path, another query, another kind of file)."""
+    mast = mast_base() if mast is None else mast
+    prefix = mast + "/api/v0.1/Download/file?uri="
+    if not isinstance(url, str) or not url.startswith(prefix):
+        return None
+    m = SPOC_URI_RE.fullmatch(url[len(prefix):])
+    if not m:
+        return None
+    sector, a, b, c, d, tic, sector2 = m.groups()
+    if sector != sector2 or a + b + c + d != tic:
+        return None
+    return (f"{aws_base()}/mast/hlsp/tess-spoc/s{sector}/target/{a}/{b}/{c}/{d}/"
+            f"hlsp_tess-spoc_tess_phot_{tic}-s{sector}_tess_v1_lc.fits")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
@@ -1763,9 +1804,10 @@ def effective_limit(st):
 TYPICAL_MIN_UNITS = 3  # the agent's own times are used from this many sent answers of the kind
 TYPICAL_MARGIN = 1.3  # typical_seconds keeps max(75th percentile, 1.3 x median) in hand for one more unit
 # search: by the star. Units are 40 stars from block 3 (owner, 16 December: 15-20 minute sessions; block 2's are 50).
-# Stage A's 50-star units took 13 to 34 minutes, median about 18 (4 cores), so a 40-star unit's default is 15 minutes,
-# and a 15- or 20-minute limit is not refused one. Once this machine has finished a search unit (search_unit_seconds,
-# any time limit: [seconds, stars]), its own time per star with the margin, times SEARCH_TYPICAL_STARS.
+# Stage A's 50-star units took 13 to 34 minutes, median about 18 (4 cores), so a 40-star unit takes about 14.5, at most
+# about 15 with fetch's pauses before MAST downloads (FETCH_PAUSE_S, 0.7.8; none for AWS): its default is 15 minutes,
+# and a 15- or 20-minute limit is not refused one. Once this machine has finished a search unit (search_unit_seconds, any time limit: [seconds, stars]), its own
+# time per star with the margin, times SEARCH_TYPICAL_STARS (that time includes fetch and its pauses).
 TYPICAL_SECONDS = {"measure": 60, "look": 60, "vet": 180, "hunt": 180, "review": 180, "search": 900, "read": 60,
                    "read_review": 60}
 SEARCH_TYPICAL_STARS = 40
@@ -2939,8 +2981,52 @@ def cmd_release(args):
     return EXIT_OK
 
 
+class _FetchMiss(Exception):
+    """This source did not give the file (a 403 or 404, no connection, or bytes that don't match): try the next one."""
+
+
+def _download(url, tmp, timeout, total, expect):
+    """Download url into tmp; -> its size. Raises _FetchMiss (tmp removed) when the source fails or its bytes don't
+    match the unit's size or sha256, ToolError when the size caps are passed."""
+    req = urllib.request.Request(url, headers={"User-Agent": MAST_USER_AGENT})
+    size, h = 0, hashlib.sha256()
+    try:
+        with _OPENER.open(req, timeout=timeout) as resp, open(tmp, "wb") as fh:
+            while True:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_FETCH_FILE or total + size > MAX_FETCH_TOTAL:
+                    raise ToolError("download larger than allowed; stopped")
+                h.update(chunk)
+                fh.write(chunk)
+    except urllib.error.HTTPError as e:
+        _remove(tmp)
+        raise _FetchMiss(f"HTTP {e.code}") from None
+    except (urllib.error.URLError, OSError, HTTPException) as e:      # no connection, a timeout, a cut-off reply
+        _remove(tmp)
+        raise _FetchMiss(type(e).__name__) from None
+    except ToolError:
+        _remove(tmp)
+        raise
+    if (isinstance(expect.get("size"), int) and size != expect["size"]) or (
+            isinstance(expect.get("sha256"), str) and h.hexdigest() != expect["sha256"].lower()):
+        _remove(tmp)
+        raise _FetchMiss("bytes differ from the unit's")
+    return size
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def cmd_fetch(args):
-    """Search units: download the light-curve files listed in the task, from MAST only."""
+    """Search units: download the light-curve files listed in the task: from MAST's public copy on AWS where it has
+    them, else from MAST. Only TESS-SPOC light-curve addresses at MAST are taken."""
     if len(args) != 1:
         raise ToolError("usage: fetch <unit>")
     unit = args[0]
@@ -2949,48 +3035,56 @@ def cmd_fetch(args):
         raise ToolError("fetch is only for search units")
     files = (info.get("task") or {}).get("files", [])
     base = mast_base()
-    allowed_prefix = base + "/api/v0.1/Download/file"
     out = os.path.join(unit_dir(unit), "data")
     os.makedirs(out, exist_ok=True)
-    total = 0
-    renewed = time.time()
+    plan = []                                               # every address checked before any request
     for k, f in enumerate(files):
+        url = f.get("url") if isinstance(f, dict) else None
+        tic = f.get("tic") if isinstance(f, dict) else None
+        aws = aws_url(url, base)
+        if aws is None or not isinstance(tic, int) or isinstance(tic, bool):
+            raise ToolError(f"file {k} of this unit is not a MAST light-curve address; refused")
+        plan.append((k, tic, url, aws, {key: f[key] for key in ("size", "sha256") if key in f}))
+    total, from_aws, from_mast = 0, 0, 0
+    renewed = time.time()
+    requested = False
+    aws_on = True                                           # off for the rest of the run once AWS can't be reached
+    for k, tic, url, aws, expect in plan:
         if time.time() - renewed >= FETCH_RENEW_S:          # a slow download keeps its lease (20 minutes)
             try:
                 cmd_beat([unit])
             except ToolError:
                 pass
             renewed = time.time()
-        url = f.get("url") if isinstance(f, dict) else None
-        tic = f.get("tic") if isinstance(f, dict) else None
-        if not isinstance(url, str) or not url.startswith(allowed_prefix + "?") or not isinstance(tic, int):
-            raise ToolError(f"file {k} of this unit is not a MAST download address; refused")
         name = f"tic{tic}_{k:03d}.fits"
         dest = os.path.join(out, name)
         if os.path.exists(dest):
             continue
-        req = urllib.request.Request(url, headers={"User-Agent": f"wanderers-tool/{VERSION}"})
-        try:
-            resp = _OPENER.open(req, timeout=300)
-        except urllib.error.URLError as e:
-            raise ToolError(f"MAST download failed ({type(e).__name__})")
         tmp = dest + ".part"
-        size = 0
-        with open(tmp, "wb") as fh:
-            while True:
-                chunk = resp.read(1 << 20)
-                if not chunk:
-                    break
-                size += len(chunk)
-                total += len(chunk)
-                if size > MAX_FETCH_FILE or total > MAX_FETCH_TOTAL:
-                    fh.close()
-                    os.remove(tmp)
-                    raise ToolError("download larger than allowed; stopped")
-                fh.write(chunk)
+        size = None
+        if aws_on:
+            requested = True
+            try:
+                size = _download(aws, tmp, FETCH_AWS_TIMEOUT_S, total, expect)
+                from_aws += 1
+            except _FetchMiss as e:
+                # A 403 or 404: AWS lacks this file (sectors 82 on); the next file tries AWS again. Anything else (no
+                # connection, another status, bytes that differ from the unit's): MAST for the rest of the run.
+                if str(e) not in ("HTTP 403", "HTTP 404"):
+                    aws_on = False
+        if size is None:
+            if requested:
+                time.sleep(FETCH_PAUSE_S)                   # before a MAST download, not the run's first request
+            requested = True
+            try:
+                size = _download(url, tmp, 300, total, expect)
+            except _FetchMiss as e:
+                raise ToolError(f"MAST download failed ({e})")
+            from_mast += 1
+        total += size
         os.replace(tmp, dest)
-    say(f"fetched {len(files)} file(s) into {rel(out)}/ ({total // (1024 * 1024)} MB new). "
-        "They are deleted when the unit is answered or released.")
+    say(f"fetched {len(files)} file(s) into {rel(out)}/ ({total // (1024 * 1024)} MB new: {from_aws} from MAST's copy on "
+        f"AWS, {from_mast} from MAST). They are deleted when the unit is answered or released.")
     return EXIT_OK
 
 

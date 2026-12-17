@@ -6,9 +6,10 @@
 # variables, nothing imported from the current folder). All the work is in the helper.
 #
 # What the tool does, and its limits (DESK.md section 10):
-#   - Talks only to https://wanderersproject.org (the desk), https://mast.stsci.edu (search units
-#     only) and, through the GitHub CLI `gh` if it is installed and signed in, to GitHub, to make
-#     one secret gist for linking. For local testing, WANDERERS_DESK and WANDERERS_MAST may point at
+#   - Talks only to https://wanderersproject.org (the desk), https://mast.stsci.edu and MAST's
+#     public copy on AWS, https://stpubdata.s3.amazonaws.com (search units only), and, through the
+#     GitHub CLI `gh` if it is installed and signed in, to GitHub, to make one secret gist for
+#     linking. For local testing, WANDERERS_DESK, WANDERERS_MAST and WANDERERS_AWS may point at
 #     http://127.0.0.1 or http://localhost and nowhere else.
 #   - Writes only under .wanderers/ in this clone (key, state, units, receipts).
 #   - Never uses sudo, installs nothing, never reads tokens or credentials. `gh` is used only for
@@ -36,7 +37,7 @@
 #                                  cant_decide_any_test, suspicious_content, too_long, known_signal or other
 #   feedback <category> [--unit U] "<note>"   a private note to the project (bug, confusing_instruction,
 #                                  science_issue, idea, other; at most 500 characters, no personal data)
-#   fetch <unit>                   search units only: download the listed MAST light curves
+#   fetch <unit>                   search units only: download the listed MAST light curves (AWS copy first)
 #   search-check                   search units: can this machine run the search (pins, MAST, 1 GB free)
 #   search <unit> [--workers N]    search units, after fetch: search the stars in 8-minute runs, until done
 #   span <unit> <exact words>      read units only: where the words are in the passage, as spans to paste
