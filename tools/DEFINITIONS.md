@@ -26,7 +26,8 @@ divided by its median flux.
   after any refit (`ephemeris.refit_status`). Use them, not the catalogue values, and not
   `measured.duration_hours`.
 - **`ephemeris.refit_*` fields are diagnostics.** Use them only through the top-level values, which
-  already include the refit when `refit_status` says used.
+  already include the refit when `refit_status` says used, except as VETTING.md says for
+  `weak, not used`.
 - Transit `n` is centred at `T0 + n·P`, and `n = 0` is even.
 
 **Errors** start as white-noise errors: the scatter of the points in each window, combined by
@@ -120,9 +121,10 @@ Details that decide close cases:
 ## Per-transit timing (context, not checked)
 
 `measure` also prints, and saves as `timing.json` beside `measured.json`, the timing of each predicted transit with
-data nearby (desk/src/recompute.js `timingOf`; tools/measure.py `timing`; desk/test/parity checks they agree). No
+data nearby, within max(3 D, 0.1 P) of it (desk/src/recompute.js `timingOf`; tools/measure.py `timing`;
+desk/test/parity checks they agree). No
 answer field holds these numbers and the desk checks none of them. For each predicted time, with a window of
-±max(3 D, 0.1 P) (±3 D for a single dip):
+±max(3 D, 0.5 P) (±3 D for a single dip), so that neighbouring windows meet halfway between transits:
 
 - `coverage`: the share of 10 equal bins across the predicted transit (|dt| < D/2) holding a good cadence;
   `window_coverage`: the same over 40 bins across the window.

@@ -492,8 +492,8 @@ def compute(folder, single=None, near_btjd=None, quantity=None):
     return refs
 
 
-TIMING = {"WINDOW_D": 3, "WINDOW_P": 0.1, "HALF_IN": 0.5, "OUT_LO": 0.75, "OUT_HI": 2.5, "BINS_IN": 10, "BINS_WIN": 40,
-          "MAX_LISTED": 400, "OUTLIER_X": 4, "OUTLIER_SNR": 5, "SEG_SNR": 5, "SEG_GAIN": 3,
+TIMING = {"WINDOW_D": 3, "WINDOW_P": 0.5, "LIST_P": 0.1, "HALF_IN": 0.5, "OUT_LO": 0.75, "OUT_HI": 2.5, "BINS_IN": 10,
+          "BINS_WIN": 40, "MAX_LISTED": 400, "OUTLIER_X": 4, "OUTLIER_SNR": 5, "SEG_SNR": 5, "SEG_GAIN": 3,
           "PRED_MAX": 2, "SEG_PRED_MAX": 3,
           "SEG_MIN": 2, "SIDE_N": 3, "SIDE_MIN": 0.5, "DUMP_BIT": 32, "GAP_H": 1, "GAP_X": 5, "DUMP_D": 2.5, "EDGE_D": 1}
 
@@ -501,16 +501,18 @@ TIMING = {"WINDOW_D": 3, "WINDOW_P": 0.1, "HALF_IN": 0.5, "OUT_LO": 0.75, "OUT_H
 def timing_of(lc, t0, P, dur, depth_ref=None, segments=None, breaks=None):
     """Per-transit timing: context, not a checked measurement (desk/src/recompute.js timingOf, line by line).
 
-    For each predicted transit with data in its window (+-max(3 D, 0.1 P), or +-3 D for a single dip): the share of the
-    transit (10 bins over |dt| < D/2) and of the window (40 bins) holding data, the box dip at the predicted time, and the
-    strongest box dip in the window (centres every D/10; in transit |t - c| < D/2, baseline 0.75 D < |t - c| < 2.5 D, at
-    least 3 and 6 points; strongest = highest depth/error; off the predicted time, only boxes with no break (breaks:
-    {dumps, edges} from timing_breaks: no dump within DUMP_D durations of their centre, no gap edge within EDGE_D), at
-    least SIDE_N cadences of baseline each side, and dip-shaped: each side's level, carried to the in-transit mean time
-    with the gentler of the two sides' own slopes, at least SIDE_MIN x the depth above the in-transit mean). `shifted`: the transit is at least half covered, yet that
-    dip is at least D away (not at the window's edge), at 3 sigma or more, 2 sigma or more above the dip at the
-    predicted time, and 0.5 to 2 times depth_ref (when given). Dips that sit hours off at the same offset in several
-    transits mean the ephemeris has drifted (VETTING "When the transits don't line up").
+    For each predicted transit with data near it (within max(3 D, 0.1 P); 3 D for a single dip), searched over a
+    window of +-max(3 D, 0.5 P), so that neighbouring windows meet halfway between transits and don't overlap (unless
+    P < 6 D): the share of the transit (10 bins over |dt| < D/2) and of the window (40 bins) holding data, the box dip
+    at the predicted time, and the strongest box dip in the window (centres every D/10; in transit |t - c| < D/2,
+    baseline 0.75 D < |t - c| < 2.5 D, at least 3 and 6 points; strongest = highest depth/error; off the predicted
+    time, only boxes with no break (breaks: {dumps, edges} from timing_breaks: no dump within DUMP_D durations of
+    their centre, no gap edge within EDGE_D), at least SIDE_N cadences of baseline each side, and dip-shaped: each
+    side's level, carried to the in-transit mean time with the gentler of the two sides' own slopes, at least SIDE_MIN
+    x the depth above the in-transit mean). `shifted`: the transit is at least half covered, yet that dip is at least
+    D away (not at the window's edge), at 3 sigma or more, 2 sigma or more above the dip at the predicted time, and
+    0.5 to 2 times depth_ref (when given). Dips that sit hours off at the same offset in several transits mean the
+    ephemeris has drifted (VETTING "When the transits don't line up").
 
     Outliers: covered transits whose dip at the predicted time is 4 x the median covered dip or more (depth_ref when
     that median isn't positive), at 5 sigma or more. Per segment (segments: [{segment, lo, hi}]): the covered transits
@@ -526,13 +528,17 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None, breaks=None):
     if not len(t) or not dur > 0 or not math.isfinite(t0):
         return {"window_h": None, "step_h": None, "transits": [], "segments": [], "listed_all": True}
     W = max(T["WINDOW_D"] * dur, T["WINDOW_P"] * P) if P else T["WINDOW_D"] * dur
+    # Listing keeps the narrower reach, so a wider search adds no uncovered transits and MAX_LISTED drops no covered ones.
+    L = max(T["WINDOW_D"] * dur, T["LIST_P"] * P) if P else T["WINDOW_D"] * dur
     out = {"window_h": W * 24, "step_h": (dur * 24) / 10, "transits": [], "listed_all": True}
     K = math.floor((10 * W) / dur)
     ks = np.arange(-K, K + 1, dtype=float)
     offs = (ks * dur) / 10
 
-    def box(c, c0):
-        """Box dips at the centres in array c -> (depth, variance, snr) arrays, NaN where there are too few points.
+    def box(cx, c0):
+        """Box dips at the centres c0 + cx (cx: an array of offsets) -> arrays (depth, variance, snr, left, right), NaN
+        where there are too few points. Offsets, not times, so a cadence on a box's edge falls the same side as in
+        recompute.js.
 
         The baseline is a least-squares line through the baseline cadences (0.75 to 2.5 D either side), taken at the
         in-transit cadences' mean time, so a trend across the window (untreated QLP and FFI flux drifts by percents a
@@ -548,7 +554,6 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None, breaks=None):
         PY = np.concatenate([[0.0], np.cumsum(y)])
         PXY = np.concatenate([[0.0], np.cumsum(x * y)])
         PYY = np.concatenate([[0.0], np.cumsum(y * y)])
-        cx = c - c0
         h = T["HALF_IN"] * dur
         i0 = np.searchsorted(x, cx - h, "right")
         i1 = np.searchsorted(x, cx + h, "left")
@@ -633,17 +638,17 @@ def timing_of(lc, t0, P, dur, depth_ref=None, segments=None, breaks=None):
         k = np.minimum(bins - 1, np.floor((t[i0:i1] - lo) / (width / bins)).astype(int))
         return len(np.unique(k)) / bins
 
-    n_lo = math.ceil((t[0] - W - t0) / P) if P else 0
-    n_hi = math.floor((t[-1] + W - t0) / P) if P else 0
+    n_lo = math.ceil((t[0] - L - t0) / P) if P else 0
+    n_hi = math.floor((t[-1] + L - t0) / P) if P else 0
     for n in range(n_lo, n_hi + 1):
         c = t0 + n * (P or 0)
-        if np.searchsorted(t, c + W, "left") - np.searchsorted(t, c - W, "right") <= 0:
+        if np.searchsorted(t, c + L, "left") - np.searchsorted(t, c - L, "right") <= 0:
             continue
         if len(out["transits"]) >= T["MAX_LISTED"]:
             out["listed_all"] = False
             break
-        pd, _, ps, _, _ = box(np.array([c]), c)
-        depth, var, snr, left, right = box(c + offs, c)
+        pd, _, ps, _, _ = box(np.array([0.0]), c)
+        depth, var, snr, left, right = box(offs, c)
         # Off the predicted time: only boxes clear of breaks and with a side of baseline each way.
         use = np.isfinite(snr) & (zero | (np.isfinite(left) & ~near_break(c + offs)))
         depth, var, snr = (np.where(use, a, np.nan) for a in (depth, var, snr))

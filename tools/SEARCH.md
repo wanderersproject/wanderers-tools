@@ -20,8 +20,8 @@ there):
 - MAST reachable;
 - 1 GB free.
 
-If it passes, the desk offers you search units for the next 7 days. Run it again after each tool update. If it fails,
-it says why. Search units need the terminal route: the browser page can't run them.
+If it passes, the desk offers you search units for the next 7 days. Run it again after each tool update: until you do,
+you get no search units, and `next` says so. If it fails, it says why. Search units need the terminal route: the browser page can't run them.
 
 ## The steps
 

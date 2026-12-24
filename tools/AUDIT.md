@@ -16,7 +16,7 @@ so the page can't drift from the code without the tests saying so. It is written
   Python, run the helper isolated, pass the arguments through. They change no setting and no execution policy.
 - `tools/measure.py:26` `import numpy as np`: `tools/measure.py` imports only numpy and the standard library's
   `tools/measure.py:21` `import json`, `tools/measure.py:22` `import math`, `tools/measure.py:23` `import os` and `tools/measure.py:24` `import sys`. It opens no
-  connection; the helper loads it by path (`tools/wanderers_helper.py:2466` `spec = importlib.util.spec_from_file_location("wanderers_measure", os.path.join(TOOLS, "measure.py"))`).
+  connection; the helper loads it by path (`tools/wanderers_helper.py:2473` `spec = importlib.util.spec_from_file_location("wanderers_measure", os.path.join(TOOLS, "measure.py"))`).
 - Volunteer search (`search`, `search-check`) is in `tools/search_tool.py`, which the helper imports from its own folder.
   It runs P2's ref-search 1.1 shipped beside it (`tools/search_tool.py:34` `REF_FILE = os.path.join(HERE, "search", "ref_search_11.py")`),
   after checking its sha256 (`tools/search_tool.py:142` `if lf_sha256(REF_FILE) != REF_SHA256:`), loaded by path
@@ -37,23 +37,23 @@ so the page can't drift from the code without the tests saying so. It is written
   refused, so no answer can send the tool elsewhere.
 - Its connections, all through that opener (the third, `search-check`'s, is below):
   - `tools/wanderers_helper.py:1356` `url = desk_base() + path` and `tools/wanderers_helper.py:1373` `resp = _OPENER.open(req, timeout=120)`: every desk request.
-  - `tools/wanderers_helper.py:2994` `with _OPENER.open(req, timeout=timeout) as resp, open(tmp, "wb") as fh:`: `fetch`'s downloads (and the file each is written to), for search units only
-    (`tools/wanderers_helper.py:3035` `raise ToolError("fetch is only for search units")`). Every file's address is checked before any request
-    (`tools/wanderers_helper.py:3044` `aws = aws_url(url, base)`): only a TESS-SPOC light curve at MAST's download address
+  - `tools/wanderers_helper.py:3001` `with _OPENER.open(req, timeout=timeout) as resp, open(tmp, "wb") as fh:`: `fetch`'s downloads (and the file each is written to), for search units only
+    (`tools/wanderers_helper.py:3042` `raise ToolError("fetch is only for search units")`). Every file's address is checked before any request
+    (`tools/wanderers_helper.py:3051` `aws = aws_url(url, base)`): only a TESS-SPOC light curve at MAST's download address
     (`tools/wanderers_helper.py:1026` `SPOC_URI_RE = re.compile(r"mast:HLSP/tess-spoc/s([0-9]{4})/target/`), its sector and TIC the same in the folder and the file name.
     The AWS address is rebuilt from those parts, never copied (`tools/wanderers_helper.py:1043` `return (f"{aws_base()}/mast/hlsp/tess-spoc/s{sector}/target/`).
-    Each file is asked of AWS first (`tools/wanderers_helper.py:3068` `size = _download(aws, tmp, FETCH_AWS_TIMEOUT_S, total, expect)`) and of
+    Each file is asked of AWS first (`tools/wanderers_helper.py:3075` `size = _download(aws, tmp, FETCH_AWS_TIMEOUT_S, total, expect)`) and of
     MAST after a 403 or 404 there, or for the rest of the run once AWS can't be reached
-    (`tools/wanderers_helper.py:3080` `size = _download(url, tmp, 300, total, expect)`).
+    (`tools/wanderers_helper.py:3087` `size = _download(url, tmp, 300, total, expect)`).
 - github.com only through `gh`, below.
 - `search-check` asks MAST for one public file's headers, nothing downloaded, through the same opener:
   `tools/search_tool.py:101` `req = urllib.request.Request(h.mast_base() + MAST_PROBE, method="HEAD",` and
   `tools/search_tool.py:104` `with (opener or h._OPENER).open(req, timeout=30) as r:`.
 - What MAST and AWS are sent besides the file's address: the tool's version and the project's public address, as a
   courtesy (`tools/wanderers_helper.py:86` `MAST_USER_AGENT = f"wanderers-tool/{VERSION} (+https://wanderersproject.org)"`, used at
-  `tools/wanderers_helper.py:2991` `req = urllib.request.Request(url, headers={"User-Agent": MAST_USER_AGENT})` and
+  `tools/wanderers_helper.py:2998` `req = urllib.request.Request(url, headers={"User-Agent": MAST_USER_AGENT})` and
   `tools/search_tool.py:102` `headers={"User-Agent": h.MAST_USER_AGENT})`): no key, model or name. `fetch` waits a quarter of a second
-  before each download from MAST after the run's first request (`tools/wanderers_helper.py:3077` `time.sleep(FETCH_PAUSE_S)`).
+  before each download from MAST after the run's first request (`tools/wanderers_helper.py:3084` `time.sleep(FETCH_PAUSE_S)`).
 
 ## It writes only under .wanderers/ inside the clone
 
@@ -75,24 +75,24 @@ so the page can't drift from the code without the tests saying so. It is written
   - `tools/wanderers_helper.py:1458` `with open(target, "xb") as out:`: its unpacked files, after
     `tools/wanderers_helper.py:1454` `if not inside(os.path.dirname(target) or dest, dest):` (nothing outside the unit's folder) and
     `tools/wanderers_helper.py:1443` `raise ToolError("the bundle holds something other than plain files; refused")` (no links).
-  - `tools/wanderers_helper.py:2298` `with open(os.path.join(d, "unit.json"), "w") as f:` and
-    `tools/wanderers_helper.py:2324` `with open(os.path.join(d, "answer.template.json"), "w") as f:`: the unit and its template.
-  - `tools/wanderers_helper.py:2672` `with open(os.path.join(unit_dir(unit), MEASURED_FILE), "w") as f:` and `tools/wanderers_helper.py:2582` `with open(path, "w") as f:` and
-    `tools/wanderers_helper.py:2611` `with open(path, "w") as f:`: `measure`'s values, neighbour check and timing, in the
+  - `tools/wanderers_helper.py:2305` `with open(os.path.join(d, "unit.json"), "w") as f:` and
+    `tools/wanderers_helper.py:2331` `with open(os.path.join(d, "answer.template.json"), "w") as f:`: the unit and its template.
+  - `tools/wanderers_helper.py:2679` `with open(os.path.join(unit_dir(unit), MEASURED_FILE), "w") as f:` and `tools/wanderers_helper.py:2589` `with open(path, "w") as f:` and
+    `tools/wanderers_helper.py:2618` `with open(path, "w") as f:`: `measure`'s values, neighbour check and timing, in the
     unit's folder.
-  - `tools/wanderers_helper.py:2840` `with open(os.path.join(RECEIPTS, f"{unit}.json"), "w") as f:`: the receipt of a sent answer.
-  - `tools/wanderers_helper.py:3022` `os.remove(path)` and `tools/wanderers_helper.py:3085` `os.replace(tmp, dest)`, with the write on the download line above:
+  - `tools/wanderers_helper.py:2847` `with open(os.path.join(RECEIPTS, f"{unit}.json"), "w") as f:`: the receipt of a sent answer.
+  - `tools/wanderers_helper.py:3029` `os.remove(path)` and `tools/wanderers_helper.py:3092` `os.replace(tmp, dest)`, with the write on the download line above:
     `fetch`'s downloads (a `.part` file, renamed when whole or removed), in the unit's `data/` folder.
   - `search`'s results, in the unit's `search/` folder (`tools/search_tool.py:231` `out = os.path.join(h.unit_dir(unit), "search")`):
     one record per star (`tools/search_tool.py:277` `with open(os.path.join(out, f"{tic}.json"), "w"`),
     the run times (`tools/search_tool.py:280` `with open(times_path, "w"`), and then `answer.json` in
     the unit's folder (`tools/search_tool.py:306` `with open(path, "w"`).
-  - `tools/wanderers_helper.py:3282` `sys.stdout = open(os.devnull, "w")`: not a file: output silenced after a closed pipe.
+  - `tools/wanderers_helper.py:3299` `sys.stdout = open(os.devnull, "w")`: not a file: output silenced after a closed pipe.
 - What it deletes: only units' folders under `.wanderers/units/` (`tools/wanderers_helper.py:982` `shutil.rmtree(d)`,
-  `tools/wanderers_helper.py:2296` `shutil.rmtree(d, ignore_errors=True)`, `tools/wanderers_helper.py:1486` `shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)` and
+  `tools/wanderers_helper.py:2303` `shutil.rmtree(d, ignore_errors=True)`, `tools/wanderers_helper.py:1486` `shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)` and
   `tools/wanderers_helper.py:1489` `shutil.rmtree(os.path.join(d, "bundle"), ignore_errors=True)`: a bundle's unpacked
   files, cleared before it is unpacked again).
-- It reads your answer file only inside the unit's folder: `tools/wanderers_helper.py:2344` `if not inside(path, d):`.
+- It reads your answer file only inside the unit's folder: `tools/wanderers_helper.py:2351` `if not inside(path, d):`.
 
 ## It never uses sudo, installs nothing and reads no credentials
 
@@ -113,8 +113,8 @@ so the page can't drift from the code without the tests saying so. It is written
 - The reported details: `tools/wanderers_helper.py:1168` `("harness_name", "WANDERERS_HARNESS_NAME", "X-Wanderers-Harness-Name"),` and
   `tools/wanderers_helper.py:1169` `("env", "WANDERERS_ENV", "X-Wanderers-Env")]`, beside the model, effort and harness, each checked against
   the schema's fixed lists before it is sent.
-- With `next` and `answer` only, one header of technical details: `tools/wanderers_helper.py:2273` `extra_headers={"X-Wanderers-Client": meta} if meta else None)`
-  and `tools/wanderers_helper.py:2808` `extra["X-Wanderers-Client"] = meta`. What goes in it:
+- With `next` and `answer` only, one header of technical details: `tools/wanderers_helper.py:2280` `extra_headers={"X-Wanderers-Client": meta} if meta else None)`
+  and `tools/wanderers_helper.py:2815` `extra["X-Wanderers-Client"] = meta`. What goes in it:
   - what the tool detects, by comparing a few documented variables to fixed values, never sending a value:
     `tools/wanderers_helper.py:1250` `if e.get("CLAUDECODE") == "1":`, `tools/wanderers_helper.py:1254` `elif e.get("GEMINI_CLI") == "1":`,
     `tools/wanderers_helper.py:1256` `if e.get("CLAUDE_CODE_REMOTE") == "true" or e.get("CODESPACES") == "true":`;

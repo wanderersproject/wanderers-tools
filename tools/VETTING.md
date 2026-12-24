@@ -54,8 +54,14 @@ instrumental or noise false alarms. Decide which, using only the bundle.
   - **The ephemeris may already be refitted.** `period_days`, `epoch_btjd` and `duration_hours`
     have been refitted to the light curve where that clearly strengthened the signal.
     - `ephemeris.refit_status` says whether the refit was used, and if not, why.
-    - `ephemeris.refit_*` fields are diagnostics. Use them only through the top-level values, which
-      already include the refit when `refit_status` says used.
+    - `weak, not used` means the refit missed the builder's noise bar. It does not mean there is no
+      signal. If `refit_snr` is 10 or more, fold the light curve at the refit values yourself. Follow
+      "When the transits don't line up" only if both hold: two or more segments show a dip of similar
+      depth (with one segment, at least three transits do), and nothing similar appears at other
+      phases. If the star varies regularly, or a few very deep dips carry the fold, treat it as
+      unproven.
+    - Apart from that case, `ephemeris.refit_*` fields are diagnostics. Use them only through the
+      top-level values, which already include the refit when `refit_status` says used.
     - `ephemeris` also gives the catalogue values and how far apart the two ephemerides are at the
       end of the data.
     - Check them anyway: a refit can lock onto noise.
@@ -177,6 +183,10 @@ when several sit at the same offset. If they miss:
 - **Don't call it noise or a false alarm for that reason.** Real dips of the expected depth that shift
   in time are a planet-like signal (timing variations are a sign of another planet), or an eclipsing
   binary's eccentric orbit. Judge by the dips you can see.
+- **If some sectors are on time and others are off by a large part of a period, the packet's period is
+  probably wrong.** Time each dip, find the one period that fits them all, and judge depth, odd/even
+  and the secondary from your own fold at that period. Say so in your evidence. If no single period
+  fits, that may be real timing variation.
 - **A shift is a dip, not a step.** Look at the shifted dips in `individual_transits`: the flux should be higher on
   both sides. A drop that stays down, or a slow ramp that jumps back at a momentum dump (a sawtooth), is the
   spacecraft, not the signal. `measure` already skips boxes holding a dump or a gap edge and needs both sides above

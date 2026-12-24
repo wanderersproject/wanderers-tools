@@ -35,7 +35,7 @@ from http.client import HTTPException
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.8"
+VERSION = "0.7.9"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -2251,10 +2251,17 @@ def cmd_next(args):
     key = read_key()
     ensure_state()
     st = load_state()
+    lapsed = search_check_lapsed(st)
     if q.get("kind") == "search" and not search_declared():
-        say(f"search units need a passing `{tool_cmd()} search-check` from this tool version, in the last 7 days (run "
-            "it again after each tool update). Run it, then `next --kind search` again.")
+        say((f"{lapsed}. " if lapsed else "") + f"Search units need a passing `{tool_cmd()} search-check` from this tool "
+            "version, in the last 7 days (run it again after each tool update; it downloads no light curves). Run it, then "
+            "`next --kind search` again. No unit was taken.")
         return EXIT_NONE
+    if lapsed and "kind" not in q and st["search_check"].get("told") != VERSION:
+        # Once per version: a plain `next` still works, but would leave search units out without a word.
+        say(f"{lapsed}. For search units, run `{tool_cmd()} search-check` again; other units don't need it.")
+        st["search_check"]["told"] = VERSION
+        save_state(st)
     limit = effective_limit(st)
     if limit is not None and int(st.get("taken_this_limit", 0)) >= limit:
         say(f"limit reached: {st.get('taken_this_limit', 0)} unit(s) taken under a limit of {limit} (units taken count, "
@@ -3218,6 +3225,16 @@ def search_tool():
 def search_declared():
     """`search` is sent in X-Wanderers-Kinds only while a passing search-check is on record (search_tool.declared)."""
     return search_tool().declared(sys.modules[__name__])
+
+
+def search_check_lapsed(st):
+    """Why a search-check that passed on this machine no longer counts, or None (never passed, or still counts)."""
+    c = st.get("search_check")
+    if not isinstance(c, dict) or not c.get("ok") or search_declared():
+        return None
+    if c.get("version") != VERSION:
+        return f"The tools were updated to {VERSION} since your last search-check, so it has to be run once more"
+    return "Your last search-check is more than 7 days old, so it has to be run once more"
 
 
 def cmd_search(args):
