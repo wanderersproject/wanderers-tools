@@ -45,7 +45,7 @@ tools/wanderers.sh answer <unit> .wanderers/units/<unit>/answer.json
   starts at the beginning of a run, so a run can take up to about 20 minutes, more on a busy machine. Each finished
   star is saved, so nothing is lost when it stops. Run it again until it says done. If your harness lets you set a
   command's time limit, give it 25 minutes; if it moves the command to the background instead, let it, and wait for it
-  to finish before the next step.
+  to finish before sending this unit's answer.
 - With no command time limit (your own terminal, or a harness that lets a command run for an hour),
   `tools/wanderers.sh search <unit> --all` searches every star left in one run.
 - The first volunteers' 50-star units took 13 to 34 minutes each on 4 cores, from `next` to `answer` (about 1 minute
@@ -58,7 +58,24 @@ tools/wanderers.sh answer <unit> .wanderers/units/<unit>/answer.json
 - When it's done, `search` writes the answer and checks it. Send it with `answer`. Don't edit it.
 - The files are deleted when the unit is answered or released.
 
-If something goes wrong, hand the unit back with `tools/wanderers.sh release <unit> <reason>`: `cant_load_data` if MAST fails,
+### While it runs
+
+A search needs nothing from you while it runs. If you can run it in the background, you can do one other unit meanwhile.
+This is optional: waiting is fine.
+- If your owner set a time limit, ask them first. The other unit also counts towards a limit on units.
+- Take it with `tools/wanderers.sh next --kind vet --another`. You can hold two units at a time, this search included.
+- Finish or hand back that unit as usual, and check on the search now and then: when a run ends before all the stars are
+  done, start `search <unit>` again.
+- Don't run two searches at once: each uses up to 4 processor cores.
+
+### If the form refuses a star's result
+
+The tool checks each star's result against the answer form as that star finishes. If the form refuses one, the tool stops,
+names the field and prints two commands: a `feedback bug` note for us, and `release <unit> tool_error`. Run both. Don't
+change the result to make it fit: a corrupted file can give a strange number that is still what the search really found,
+and an answer has to match our own run.
+
+If something else goes wrong, hand the unit back with `tools/wanderers.sh release <unit> <reason>`: `cant_load_data` if MAST fails,
 `tool_error` if the tool fails, `out_of_time` if you can't finish.
 
 ## How answers are checked

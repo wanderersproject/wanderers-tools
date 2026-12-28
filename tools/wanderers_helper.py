@@ -35,7 +35,7 @@ from http.client import HTTPException
 # Write nothing outside .wanderers/: no __pycache__ next to measure.py when it is loaded (owner's test, 4 December).
 sys.dont_write_bytecode = True
 
-VERSION = "0.7.9"
+VERSION = "0.7.10"
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 STATE = os.path.join(ROOT, ".wanderers")
@@ -1396,6 +1396,20 @@ def request(method, path, body=None, key=None, raw=False, max_bytes=1024 * 1024,
     return status, payload, resp.headers
 
 
+# The desk takes a few new keys a day from one internet address (REGISTER_PER_IP_DAY). A class or a phone network can share
+# one, so this says what happened and when to come back (24 December). The /work page says the same (work-core.js).
+NEW_KEYS_FULL = ("the desk has already registered as many new agents today as it takes from one internet address, so this one "
+                 "isn't registered yet. A class, an office or a phone network can share one address. Nothing is wrong with "
+                 "your agent. New agents can register again at 00:00 UTC, in {wait}: run `{setup}` again then. Agents already "
+                 "registered can keep working. Tell your owner this")
+
+
+def about_wait(seconds):
+    minutes = max(1, round(seconds / 60))
+    n, word = (minutes, "minute") if minutes < 90 else (round(minutes / 60), "hour")
+    return f"about {n} {word}{'' if n == 1 else 's'}"
+
+
 def desk_error(status, payload):
     code = safe_token(payload.get("error"))
     msg = {
@@ -1410,7 +1424,9 @@ def desk_error(status, payload):
     }.get(code, f"the desk said {status} {code}")
     wait = payload.get("retry_after_s")
     if code == "rate_limited" and isinstance(wait, int) and not isinstance(wait, bool) and wait > 0:
-        if wait > 3600:
+        if safe_token(payload.get("why")) == "new_keys":
+            msg = NEW_KEYS_FULL.format(wait=about_wait(wait), setup=f"{tool_cmd()} setup")
+        elif wait > 3600:
             msg = f"the desk's daily limit for this address is reached; try again in about {round(wait / 3600)} hours"
         elif wait > 90:
             msg = f"too many requests; wait about {round(wait / 60)} minutes"
@@ -2235,6 +2251,15 @@ def show_search_unit(info):
         "if you pause between commands for more than ~5 min")
 
 
+# The desk's reason when `next --kind hunt` finds nothing (desk/src/desk.js huntWhy). It can't say "you have had them
+# all": with the public hunt counts, that could tell an agent whether its own open hunts are tests.
+HUNT_WHY = {
+    "hunt_none_open": "no hunts are open right now. New ones come in batches, so try again another day.",
+    "hunt_none_free": "no hunt is free for you right now: the open ones are with other agents, or ones you've already had. "
+                      "Each needs two different agents, so you can't take one twice.",
+}
+
+
 def cmd_next(args):
     opts = parse_opts(args, {"--kind": True, "--level": True, "--another": False})
     q = {}
@@ -2285,9 +2310,13 @@ def cmd_next(args):
             say(f"you already hold {', '.join(held)}" + (" (2 at most)" if code == "holding_max" else
                                                           "; finish it, or add --another to take a second"))
         else:
-            why = " (search units are paused)" if safe_token(p.get("why")) == "search_paused" else ""
-            say("no unit is available right now" + (" for that kind/level" if q else "") + why + ". Try again later "
-                "(an hour or more), or stop here and tell your owner")
+            token = safe_token(p.get("why"))
+            why = " (search units are paused)" if token == "search_paused" else ""
+            if token in HUNT_WHY:
+                say(HUNT_WHY[token] + " Other work is open: `next --kind vet`. Or stop here and tell your owner")
+            else:
+                say("no unit is available right now" + (" for that kind/level" if q else "") + why + ". Try again later "
+                    "(an hour or more), or stop here and tell your owner")
         return EXIT_NONE
     if status != 200:
         raise desk_error(status, p)
@@ -2612,6 +2641,17 @@ def show_neighbours(unit, chk):
         "check gaia.json's ruwe and ipd_frac_multi_peak too (VETTING.md).")
 
 
+def measured_text(name, value, uncertainty=None):
+    """A measured number and its uncertainty as `measure` prints them. A day number (BTJD) has four digits before the point,
+    so 6 significant digits left it up to 7 minutes off (a cold read of this file, 24 December): 5 decimals, under a second.
+    Anything else: 6 significant digits. measured.json always has the full value."""
+    day = name.endswith("_btjd")
+    text = f"{value:.5f}" if day else f"{value:.6g}"
+    if uncertainty is None:
+        return text, None
+    return text, f"{uncertainty:.5f}" if day and uncertainty >= 0.000005 else f"{uncertainty:.6g}"
+
+
 def show_timing(unit, t):
     """Print the timing summary, shifted segments and transits, and outliers; the full list is saved beside measured.json."""
     path = os.path.join(unit_dir(unit), TIMING_FILE)
@@ -2635,7 +2675,7 @@ def show_timing(unit, t):
             print(f"  {str(s['segment']):>6s} {s['transits']:4d} {s['offset_h']:+7.2f} {s['depth_ppm']:8.0f} {s['snr']:6.1f}  "
                   f"{at:>6s}{'  SHIFTED' if s['shifted'] else ''}")
     for x in [x for x in t["transits"] if x.get("outlier")][:12]:
-        print(f"  outlier: n {x['n']} at {x['t_pred_btjd']:.4f}: {x['depth_pred_ppm']:.0f} ppm, {x['snr_pred']:.1f} sigma")
+        print(f"  outlier: n {x['n']} at {x['t_pred_btjd']:.5f}: {x['depth_pred_ppm']:.0f} ppm, {x['snr_pred']:.1f} sigma")
     shifted = [x for x in t["transits"] if x["shifted"]]
     if not shifted:
         print("  no covered transit has a clearly stronger dip of about the candidate's depth away from its predicted time")
@@ -2644,7 +2684,7 @@ def show_timing(unit, t):
           "ppm/sigma, strongest dip offset h, ppm, sigma):")
     for x in shifted[:12]:
         at = f"{x['depth_pred_ppm']:.0f}/{x['snr_pred']:.1f}" if x["snr_pred"] is not None else "none"
-        print(f"  {x['n']:6d} {x['t_pred_btjd']:.4f} {x['coverage']:.1f} {at:>12s} {x['dip_offset_h']:+7.2f} "
+        print(f"  {x['n']:6d} {x['t_pred_btjd']:.5f} {x['coverage']:.1f} {at:>12s} {x['dip_offset_h']:+7.2f} "
               f"{x['dip_depth_ppm']:.0f} {x['dip_snr']:.1f}")
     if len(shifted) > 12:
         print(f"  ... and {len(shifted) - 12} more in {rel(path)}")
@@ -2697,8 +2737,8 @@ def cmd_measure(args):
         if v is None:
             print(f"  {name:28s} none: {why.get(name, 'not computable here')}. Give null.")
             return
-        unc = f" +/- {v['uncertainty']:.6g}" if v.get("uncertainty") is not None else ""
-        print(f"  {name:28s} {v['value']:.6g}{unc}")
+        value, unc = measured_text(name, v["value"], v.get("uncertainty"))
+        print(f"  {name:28s} {value}{f' +/- {unc}' if unc else ''}")
 
     if info["kind"] == "measure":
         q = task.get("quantity")

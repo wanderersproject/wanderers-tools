@@ -157,7 +157,7 @@
             "period_d": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
             "t0": { "type": "number", "minimum": 0, "maximum": 100000 },
             "duration_h": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
-            "snr": { "type": "number", "minimum": -100000, "maximum": 100000 },
+            "snr": { "type": "number", "minimum": -100000, "maximum": 1000000000000 },
             "sde": { "type": "number", "minimum": -100000, "maximum": 100000 }
           }
         },
@@ -168,7 +168,7 @@
           "properties": {
             "t0": { "type": "number", "minimum": 0, "maximum": 100000 },
             "duration_h": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
-            "snr": { "type": "number", "minimum": -100000, "maximum": 100000 }
+            "snr": { "type": "number", "minimum": -100000, "maximum": 1000000000000 }
           }
         },
         "detections": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/search_detection" } }
@@ -184,8 +184,8 @@
         "period_d": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
         "t0": { "type": "number", "minimum": 0, "maximum": 100000 },
         "duration_h": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
-        "depth_ppm": { "type": "number", "minimum": 0, "maximum": 1000000 },
-        "snr": { "type": "number", "minimum": 0, "maximum": 100000 },
+        "depth_ppm": { "type": "number", "minimum": 0, "maximum": 1000000000000000 },
+        "snr": { "type": "number", "minimum": 0, "maximum": 1000000000000 },
         "sde": { "type": "number", "minimum": -100000, "maximum": 100000 },
         "n_transits": { "type": "integer", "minimum": 0, "maximum": 100000 },
         "edge_dist_d": { "type": "number", "minimum": 0, "maximum": 100000 },

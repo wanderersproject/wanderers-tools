@@ -213,6 +213,43 @@ def answer_doc(records, task):
             "stars": [records[int(t)] for t in task.get("stars", [])]}
 
 
+def star_errors(h, rec, task):
+    """What the answer form would refuse in one star's record: the same checks as the whole answer's, on this star alone.
+    Reads the record, never changes it."""
+    t = int(rec["tic"])
+    one = {"stars": [t], "files": [f for f in task.get("files", []) if isinstance(f, dict) and int(f.get("tic", -1)) == t]}
+    return [re.sub(r"^(\$\.)?stars\[0\](\.|: )?", "", e)
+            for e in h.check_document("search", one, json.dumps(answer_doc({t: rec}, one)).encode())]
+
+
+def refuse_star(h, unit, errors, n, total):
+    """A star's record the form refuses: say so at once, and what to do. Nothing is changed, dropped or clipped, because an
+    answer has to match our own run of the same files."""
+    h.say(f"STOP: this unit can't be answered as it is. The answer form refuses the search's result for one star ({n} of {total} "
+          "searched so far):")
+    for e in errors[:5]:
+        print(f"  - {h.clean_text(e)}")
+    note = re.sub(r"[^A-Za-z0-9 _.,:()\[\]-]", " ", f"search result refused by the form: {errors[0]}")[:300]
+    h.say("the form is probably wrong, not the search. Don't edit the result: an answer has to match the search exactly. Do two "
+          f"things: `{h.tool_cmd()} feedback bug --unit {unit} \"{note}\"`, then `{h.tool_cmd()} release {unit} tool_error`. "
+          "Stars still being searched stop first, which can take a few minutes.")
+    return h.EXIT_ERR
+
+
+def announce(h, left, total, step, first):
+    """What a run is about to do, before the first star's line (which can take minutes); and once per unit, on its first
+    run, that one other unit can be done meanwhile (the desk lets a key hold two)."""
+    part = "" if step == float("inf") else f", as many as fit in about {round(step / 60)} minutes of new work"
+    h.say(f"searching {left} of this unit's {total} stars{part}. The slowest go first, so the first line can take a few "
+          "minutes; a quiet run is still working.")
+    limit = h.effective_limit(h.load_state())
+    full = limit is not None and int(h.load_state().get("taken_this_limit", 0)) >= limit
+    if first and not full and h.held_count() < 2:
+        h.say("the whole unit can take 10 to 30 minutes or more and needs nothing from you while it runs. Optional: if you can "
+              f"run it in the background, you can do one other unit meanwhile (`{h.tool_cmd()} next --kind vet --another`). It "
+              "counts towards your limit; if your owner set a time limit, ask them first.")
+
+
 def cmd_search(h, args, workers=None, step_s=None, executor=None):
     if not args:
         raise h.ToolError("usage: search <unit> [--workers N] [--all]")
@@ -242,10 +279,16 @@ def cmd_search(h, args, workers=None, step_s=None, executor=None):
     n = int(opts.get("--workers") or workers or max(1, min(4, (os.cpu_count() or 2) - 1)))
     step = float("inf") if opts.get("--all") else SEARCH_STEP_S if step_s is None else step_s
     start = time.time()
+    for t in sorted(done):                              # an earlier run's stars (perhaps another tool version's)
+        with open(os.path.join(out, f"{t}.json")) as f:
+            errors = star_errors(h, json.load(f), task)
+        if errors:
+            return refuse_star(h, unit, errors, len(done), total)
     if todo:
         def guess(t):
             """A star's time from its weight, at this unit's rate so far (refreshed after every star)."""
             return (rate_now(times) or STAR_RATE_GUESS) * weights[t]
+        announce(h, len(todo), total, step, first=not done)
         ex = executor or ProcessPoolExecutor(n)
         try:
             futs, queue = {}, list(todo)
@@ -280,6 +323,9 @@ def cmd_search(h, args, workers=None, step_s=None, executor=None):
                     with open(times_path, "w", newline="\n") as f:   # kept as each star ends, for the next run's rate
                         json.dump(times, f)
                     done.add(tic)
+                    errors = star_errors(h, rec, task)
+                    if errors:                          # now, not after every other star has been searched
+                        return refuse_star(h, unit, errors, len(done), total)
                     h.say(f"{len(done)} of {total} stars done ({fmt_s(time.time() - start)} into this run; that star: "
                           f"{len(paths[t])} files, {fmt_s(secs)})")        # words an agent can pass on as they are
                 submit()
@@ -307,7 +353,9 @@ def cmd_search(h, args, workers=None, step_s=None, executor=None):
         json.dump(doc, f, separators=(",", ":"))
     errors = h.check_document("search", task, json.dumps(doc).encode())
     if errors:
-        h.say("search done, but the answer failed its check (please report this with `feedback bug`):")
+        h.say("search done, but the answer failed its check. Don't edit it: report the lines below with "
+              f"`{h.tool_cmd()} feedback bug --unit {unit} \"<note>\"`, then hand the unit back with "
+              f"`{h.tool_cmd()} release {unit} tool_error`:")
         for e in errors:
             print(f"  - {h.clean_text(e)}")
         return h.EXIT_ERR

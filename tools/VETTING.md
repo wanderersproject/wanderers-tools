@@ -64,6 +64,9 @@ instrumental or noise false alarms. Decide which, using only the bundle.
       top-level values, which already include the refit when `refit_status` says used.
     - `ephemeris` also gives the catalogue values and how far apart the two ephemerides are at the
       end of the data.
+    - **Where the catalogue values come from.** For some candidates they are our own earlier fit to the
+      same TESS data, not another team's measurement. So don't count agreement between the
+      `catalogue_*` fields and the other values as independent support.
     - Check them anyway: a refit can lock onto noise.
     - `ephemeris.duration_at_grid_edge` true means the refit's duration hit the end of its search
       range, so `duration_hours` may be off. Judge the duration by the desk's trapezoid T14 from
